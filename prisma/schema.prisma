@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// One measurement cycle sent by the ESP32 (every 5 seconds).
+model Reading {
+  id           BigInt   @id @default(autoincrement())
+  deviceId     String   @default("esp32-main")
+  /// Stable per-device sample id; protects against ESP32 retries creating duplicates.
+  sampleId     String?
+  recordedAt   DateTime @default(now())
+  /// Waterproof DS18B20 in soil, celsius.
+  soilTempC    Float?
+  /// Capacitive soil moisture, percent (0-100).
+  soilMoisture Float?
+  /// DHT22 air temperature, celsius.
+  airTempC     Float?
+  /// DHT22 relative humidity, percent (0-100).
+  airHumidity  Float?
+  /// Six copper/zinc electrode pairs, millivolts. Index 0 = pot 1.
+  electrodeMv  Float[]
+
+  @@unique([deviceId, sampleId])
+  @@index([deviceId, recordedAt(sort: Desc)])
+  @@map("readings")
+}

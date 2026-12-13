@@ -1,36 +1,305 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Saksı Takip
 
-## Getting Started
+ESP32 tabanlı bir okul projesi: altı saksıdaki bakır/çinko elektrot
+çiftlerinin ürettiği milivolt gerilimlerini, toprak sıcaklığını, toprak nemini
+ve hava sıcaklığı/nemini ölçer; sonuçları canlı bir panelde, geçmiş
+grafiklerinde ve CSV dışa aktarımında gösterir.
 
-First, run the development server:
+Cihaz 5 saniyede bir ölçüm gönderir. Panelde son ölçüm, her saksının bant
+durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
+
+## Özellikler
+
+- **Canlı panel:** son ölçüm, bağlantı durumu, toprak/hava sıcaklığı, toprak
+  nemi ve hava nemi.
+- **Altı saksı:** her saksı için ayrı elektrot gerilimi, renk kodu ve
+  düşük/dengeli/yüksek durumu; bant dışı değerlerde uyarı.
+- **Geçmiş + CSV:** 1 saat, 6 saat, 24 saat ve 7 gün aralıklarında grafik;
+  seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
+- **Kurulum:** uygulama içinde token, ortam değişkenleri, kalibrasyon ve
+  telefon kurulumu adımları (kablolama ayrıntıları `firmware/README.md`).
+- **Demo modu:** veritabanı ve cihaz olmadan sentetik ama kararlı verilerle
+  paneli deneme.
+
+## Teknoloji
+
+- Next.js 16 (App Router) + React 19
+- Tailwind CSS 4
+- Prisma 7 + Supabase PostgreSQL (`@prisma/adapter-pg` ile)
+- Upstash Redis / Ratelimit (opsiyonel; yoksa bellek içi sınırlama)
+- ESP32 firmware: Arduino C++ (`firmware/saksi_takip`)
+
+## Yerel çalıştırma
+
+Gereksinimler: Node.js 22+ (Prisma 7 için en az 22.12) ve pnpm 12 (proje
+`packageManager` alanıyla sabitlenmiştir).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`pnpm install` sonrasında `prisma generate` otomatik çalışır. Ardından ortam
+dosyasını oluşturun:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```powershell
+Copy-Item .env.example .env
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+macOS / Linux:
 
-## Learn More
+```bash
+cp .env.example .env
+```
 
-To learn more about Next.js, take a look at the following resources:
+Demo için `.env` içinde şu değer yeterlidir:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```dotenv
+DEMO_MODE="1"
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+pnpm dev
+```
 
-## Deploy on Vercel
+Tarayıcıda <http://localhost:3000> adresini açın. Demo modunda Supabase
+bağlantısı, `INGEST_TOKEN` veya cihaz gerekmez; panel sentetik veri üretir.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Gerçek veriyle çalışmak için `DEMO_MODE="0"` yapın ve aşağıdaki Supabase
+adımlarını uygulayın. `DEMO_MODE` boş bırakılırsa `DATABASE_URL` yokken demo,
+varsa canlı mod açılır.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Ortam değişkenleri
+
+| Değişken | Zorunlu | Açıklama |
+| --- | --- | --- |
+| `DATABASE_URL` | Canlı modda | Supabase transaction pooler, port **6543** |
+| `DIRECT_URL` | Migration için | Supabase doğrudan bağlantı, port **5432** |
+| `INGEST_TOKEN` | Canlı modda | ESP32 isteklerini koruyan paylaşılan anahtar |
+| `DEVICE_ID` | Hayır | Varsayılan `esp32-main`; panelin izlediği cihaz |
+| `NEXT_PUBLIC_APP_URL` | Hayır | Kurulum sayfasındaki örnek uç nokta adresi; canlı site URL'si (ör. `https://saksi.vercel.app`) |
+| `DEMO_MODE` | Hayır | `1` sentetik veri, `0` gerçek veritabanı |
+| `UPSTASH_REDIS_REST_URL` | Hayır | Vercel'de kalıcı hız sınırı için |
+| `UPSTASH_REDIS_REST_TOKEN` | Hayır | Upstash erişim anahtarı |
+
+`INGEST_TOKEN` üretmek için:
+
+```bash
+openssl rand -hex 32
+```
+
+Aynı değeri Vercel ortam değişkenlerine ve
+`firmware/saksi_takip/secrets.h` dosyasına yazın.
+
+## Supabase kurulumu
+
+1. Supabase'de yeni bir proje oluşturun ve veritabanı şifresini kaydedin.
+2. **Project Settings → Database → Connection string** bölümünden iki
+   bağlantıyı alın:
+   - **Transaction pooler**, port `6543`. Kullanıcı adı
+     `postgres.<proje-ref>` biçimindedir; bu değer `DATABASE_URL` olur. Ek
+     query parametresi gerekmez.
+   - **Direct connection**, port `5432`. Kullanıcı adı `postgres` olur; bu
+     değer `DIRECT_URL` olur.
+3. `.env` içine yazın:
+
+   ```dotenv
+   DATABASE_URL="postgresql://postgres.PROJE:sifre@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
+   DIRECT_URL="postgresql://postgres:sifre@db.PROJE.supabase.co:5432/postgres"
+   INGEST_TOKEN="openssl-ile-uretilen-anahtar"
+   DEVICE_ID="esp32-main"
+   DEMO_MODE="0"
+   ```
+
+4. Şemayı uygulayın. `prisma.config.ts` CLI için `DIRECT_URL` kullanır:
+
+   ```bash
+   pnpm prisma migrate dev --name init
+   ```
+
+   Hızlı prototip için migration yerine:
+
+   ```bash
+   pnpm prisma db push
+   ```
+
+5. `pnpm dev` ile canlı modu açın. Veri geldikçe panel dolar.
+
+> Uygulama çalışma zamanında `DATABASE_URL` (pooler) kullanır; migration ve
+> Prisma CLI doğrudan `DIRECT_URL` üzerinden çalışır. `DIRECT_URL` tanımlı
+> değilse CLI pooler adresine düşmez, migration URL'siz kalır. Bağlantıda TLS
+> kodda açılır (`ssl`, sertifika doğrulaması kapalı) ve havuz boyutu 3 ile
+> sınırlıdır.
+
+## Vercel'e dağıtım
+
+1. Depoyu GitHub'a gönderin ve Vercel'de **New Project** ile içe aktarın.
+   Framework otomatik olarak Next.js seçilir; build komutu varsayılan kalabilir
+   (`pnpm install` sırasında `prisma generate` çalışır).
+2. **Settings → Environment Variables** bölümüne Production ve Preview için
+   şunları ekleyin:
+   - `DATABASE_URL` (pooler, 6543)
+   - `DIRECT_URL` (doğrudan, 5432)
+   - `INGEST_TOKEN` (`openssl rand -hex 32` çıktısı)
+   - `DEVICE_ID=esp32-main`
+   - `DEMO_MODE=0`
+   - `NEXT_PUBLIC_APP_URL=https://<proje>.vercel.app` (isteğe bağlı;
+     `/setup` sayfasında gösterilen örnek uç noktayı düzeltir)
+   - İsteğe bağlı: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`
+3. Deploy sonrasında panel adresini açın. Cihaz için `API_URL` şu olmalıdır:
+   `https://<proje>.vercel.app/api/ingest`
+4. Aynı `INGEST_TOKEN` değerini firmware `secrets.h` dosyasına yazıp kartı
+   yeniden yükleyin. Ayrıntılar: [`firmware/README.md`](firmware/README.md).
+
+## API
+
+Tüm yollar JSON döndürür; CSV dışa aktarımı hariç. Hatalar
+`{ "code": "...", "message": "..." }` biçimindedir.
+
+| Metot | Yol | Amaç | Kimlik doğrulama |
+| --- | --- | --- | --- |
+| `POST` | `/api/ingest` | ESP32 ölçümünü kaydet | `x-device-token` başlığı |
+| `GET` | `/api/readings?minutes=60` | Panel/grafik verisi | Yok (herkese açık) |
+| `GET` | `/api/export?minutes=1440` | CSV indir | Yok (herkese açık) |
+| `GET` | `/api/health` | Servis ve veritabanı sağlık kontrolü | Yok |
+
+### `POST /api/ingest`
+
+```http
+POST /api/ingest
+Content-Type: application/json
+x-device-token: <INGEST_TOKEN>
+```
+
+```json
+{
+  "deviceId": "esp32-main",
+  "sampleId": "esp32-main-1A2B3C4D-42",
+  "recordedAt": "2026-12-14T12:34:56Z",
+  "soilTempC": 21.4,
+  "soilMoisture": 48.2,
+  "airTempC": 23.1,
+  "airHumidity": 51.0,
+  "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3]
+}
+```
+
+- `electrodeMv` altı sayı içermelidir; sıra 1.–6. saksıdır.
+- `soilMoisture` yüzdedir (0–100).
+- `recordedAt` yoksa, `null` ise veya saat henüz eşitlenmediyse zamanı sunucu
+  atar. 5 dakikadan fazla ileri bir zaman reddedilir.
+- `deviceId` gönderilirse sunucudaki `DEVICE_ID` ile aynı olmalıdır; farklı
+  değer `400 device_mismatch` döner (panel tek cihazı izler).
+- `sampleId` cihaz başına benzersizdir; aynı kimlik tekrar gelirse kayıt
+  çoğalmaz (idempotent yazma).
+- Başarılı yanıt: `2xx` (genellikle `200 {"ok":true}`).
+- `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı, `500`
+  beklenmeyen hata.
+
+Örnek:
+
+```bash
+curl.exe -X POST "https://<proje>.vercel.app/api/ingest" \
+  -H "Content-Type: application/json" \
+  -H "x-device-token: <INGEST_TOKEN>" \
+  -d "{\"deviceId\":\"esp32-main\",\"sampleId\":\"test-1\",\"soilTempC\":21.4,\"soilMoisture\":48.2,\"airTempC\":23.1,\"airHumidity\":51.0,\"electrodeMv\":[641.2,522.8,705.4,498.1,612.0,570.3]}"
+```
+
+### `GET /api/readings?minutes=60`
+
+`minutes` desteklenen aralıklardan biri olmalıdır: `60`, `360`, `1440`,
+`10080`. Varsayılan `60`'tır. Yanıt, panelin kullandığı anlık görüntüdür:
+
+```json
+{
+  "mode": "live",
+  "deviceId": "esp32-main",
+  "latest": {
+    "recordedAt": "2026-12-14T12:34:56.000Z",
+    "soilTempC": 21.4,
+    "soilMoisture": 48.2,
+    "airTempC": 23.1,
+    "airHumidity": 51.0,
+    "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3]
+  },
+  "lastSeenSeconds": 3,
+  "readings": [
+    {
+      "recordedAt": "2026-12-14T12:34:56.000Z",
+      "soilTempC": 21.4,
+      "soilMoisture": 48.2,
+      "airTempC": 23.1,
+      "airHumidity": 51.0,
+      "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3]
+    }
+  ]
+}
+```
+
+### `GET /api/export?minutes=1440`
+
+`text/csv; charset=utf-8` döndürür. Ayraç `;`, ondalık virgül, satır sonu
+CRLF'dir; her satır seçilen aralıktaki bir zaman kovasının ortalamasıdır.
+Sütunlar:
+
+```text
+zaman;toprak_sicakligi_c;toprak_nemi_yuzde;hava_sicakligi_c;hava_nemi_yuzde;saksi_1_mv;saksi_2_mv;saksi_3_mv;saksi_4_mv;saksi_5_mv;saksi_6_mv
+```
+
+### `GET /api/health`
+
+```json
+{
+  "ok": true,
+  "mode": "live",
+  "hasDatabase": true,
+  "hasIngestToken": true,
+  "time": "2026-12-14T12:35:02.000Z"
+}
+```
+
+Bu yol veritabanına bağlanmayı denemez; yalnızca hangi modun etkin olduğunu ve
+gerekli ortam değişkenlerinin tanımlı olup olmadığını bildirir.
+
+## Demo modu
+
+`DEMO_MODE=1` panelin veritabanına ve cihaza ihtiyaç duymadan çalışmasını
+sağlar. Grafikler deterministik sentetik serilerle üretilir; sayfa
+yenilendiğinde eğriler beklenmedik şekilde zıplamaz. Demo modu öğretmene
+cihazı kurmadan uygulamayı göstermek ve arayüz geliştirmek için vardır.
+
+Gerçek ölçümler için `DEMO_MODE=0` yapın, `DATABASE_URL` ve `INGEST_TOKEN`
+tanımlayın, ESP32'yi aynı token ile yapılandırın. Demo modunda gönderilen
+cihaz verisinin panelde görünmesi beklenmez; panel bilinçli olarak sentetik
+seriyi gösterir.
+
+## Bilinen sınırlar
+
+- **Panelde oturum açma yoktur.** Adresi bilen herkes sensör verilerini ve
+  CSV'yi görebilir. Okul projesi kapsamında kişisel veri veya gizli bilgi
+  yüklemeyin. Gerçek bir dağıtımda kimlik doğrulama ve yetkilendirme
+  eklenmelidir.
+- **ESP32 ADC'si sınırlıdır.** Dahili ADC 12 bittir, WiFi açıkken gürültülüdür
+  ve ADC2 pinleri kullanılamaz. Bu yüzden altı elektrot için ADS1115
+  önerilir; `USE_ADS1115 0` yalnızca hızlı test içindir ve toprak nemi
+  okunamaz.
+- **Hız sınırı sunucu örneği başına bellektedir.** Upstash tanımlı değilse
+  Vercel'in birden çok örneği/soğuk başlangıcı sayaçları sıfırlayabilir.
+  Kalıcı ve global sınır için Upstash Redis kullanın.
+- **Tek cihaz varsayılır.** Panel `DEVICE_ID` ile tek bir cihazı izler;
+  çoklu cihaz yönetimi ve kullanıcı hesabı yoktur.
+- **Elektrot bantları görecelidir.** Bakır/çinko gerilimi toprak nemi,
+  tuzluluk, sıcaklık ve elektrot yüzeyine göre değişir; değerler laboratuvar
+  ölçümü değil, deneysel karşılaştırmadır.
+- **Firmware varsayılan olarak sertifika doğrulamaz.** `setInsecure()`
+  bağlantıyı şifreler ama sunucu kimliğini doğrulamaz; CA sabitleme adımları
+  firmware README'sindedir.
+
+## Klasör yapısı
+
+```text
+src/app            sayfalar ve API route'ları
+src/components     panel bileşenleri
+src/lib            veri, demo, biçimlendirme ve eşikler
+prisma             şema ve migration'lar
+firmware/          ESP32 sketch'i ve Türkçe kurulum kılavuzu
+```
