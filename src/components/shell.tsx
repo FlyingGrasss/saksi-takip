@@ -2,11 +2,13 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { MainNav } from "./nav";
 import { LeafIcon } from "./icons";
-import { Pill } from "./ui";
-import { isDemoMode } from "@/lib/readings";
+import { ModeToggle } from "./mode-toggle";
+import { InstallButton } from "./install-button";
+import { hasDatabase } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 
-export function AppShell({ children }: { children: ReactNode }) {
-  const demo = isDemoMode();
+export async function AppShell({ children }: { children: ReactNode }) {
+  const mode = await resolveViewMode();
 
   return (
     <>
@@ -18,21 +20,20 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
 
       <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur">
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-white">
+        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+          <Link href="/" className="flex min-w-0 items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-white">
               <LeafIcon className="size-4" />
             </span>
-            <span className="text-sm font-semibold tracking-tight text-ink">
+            <span className="truncate text-sm font-semibold tracking-tight text-ink">
               Saksı Takip
             </span>
-            {demo ? (
-              <Pill tone="neutral" className="ml-1 hidden sm:inline-flex">
-                Demo
-              </Pill>
-            ) : null}
           </Link>
-          <MainNav variant="top" />
+          <div className="flex shrink-0 items-center gap-2">
+            <ModeToggle mode={mode} canLive={hasDatabase()} />
+            <InstallButton />
+            <MainNav variant="top" />
+          </div>
         </div>
       </header>
 

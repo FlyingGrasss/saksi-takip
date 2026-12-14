@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { getSnapshot } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 import type { RangeMinutes } from "@/lib/types";
 
 const ALLOWED_MINUTES = new Map<string, RangeMinutes>([
@@ -28,7 +29,7 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const snapshot = await getSnapshot(minutes);
+    const snapshot = await getSnapshot(minutes, await resolveViewMode());
     return jsonResponse({
       ...snapshot,
       serverTime: new Date().toISOString(),

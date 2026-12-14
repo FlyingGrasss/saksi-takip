@@ -24,6 +24,11 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
   seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
 - **Kurulum:** uygulama içinde token, ortam değişkenleri, kalibrasyon ve
   telefon kurulumu adımları (kablolama ayrıntıları `firmware/README.md`).
+- **Demo / Canlı görünümü:** üst çubuktaki düğmeyle sentetik demo serisi ile
+  veritabanındaki gerçek ölçümler arasında geçiş; cihaz verisi her iki
+  görünümde de kaydedilir.
+- **Telefona yükleme:** üst çubuktaki <em>Yükle</em> düğmesi PWA kurulumunu
+  başlatır; tarayıcı desteklemiyorsa adım adım yönerge gösterir.
 - **Demo modu:** veritabanı ve cihaz olmadan sentetik ama kararlı verilerle
   paneli deneme.
 
@@ -274,9 +279,10 @@ yenilendiğinde eğriler beklenmedik şekilde zıplamaz. Demo modu öğretmene
 cihazı kurmadan uygulamayı göstermek ve arayüz geliştirmek için vardır.
 
 Gerçek ölçümler için `DEMO_MODE=0` yapın, `DATABASE_URL` ve `INGEST_TOKEN`
-tanımlayın, ESP32'yi aynı token ile yapılandırın. Demo modunda gönderilen
-cihaz verisinin panelde görünmesi beklenmez; panel bilinçli olarak sentetik
-seriyi gösterir.
+tanımlayın, ESP32'yi aynı token ile yapılandırın. `DEMO_MODE` yalnızca açılışta
+hangi görünümün seçili olacağını belirler: `1` demo, `0` canlı. Veritabanı
+tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve üst
+çubuktaki **Canlı** düğmesiyle görüntülenir.
 
 ## Bilinen sınırlar
 

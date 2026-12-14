@@ -13,6 +13,7 @@ import {
 } from "@/lib/format";
 import { potByIndex } from "@/lib/pots";
 import { getSnapshot } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 import { STATUS_LABELS, potStatus } from "@/lib/thresholds";
 
 type PotPageProps = {
@@ -45,7 +46,7 @@ export default async function PotPage({ params, searchParams }: PotPageProps) {
   if (!pot) notFound();
 
   const range = parseRangeMinutes(query.minutes, 1440);
-  const snapshot = await getSnapshot(range);
+  const snapshot = await getSnapshot(range, await resolveViewMode());
   const rangeLabel =
     RANGE_OPTIONS.find((option) => option.minutes === range)?.label ?? "24 saat";
 

@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { DashboardLive } from "@/components/dashboard/dashboard-live";
 import { DemoBanner, EmptyState, PageHeader } from "@/components/ui";
 import { getSnapshot } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 
 // The panel always reflects the current request.
 
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 
 export default async function Page() {
   await connection();
-  const snapshot = await getSnapshot(60);
+  const snapshot = await getSnapshot(60, await resolveViewMode());
 
   return (
     <>

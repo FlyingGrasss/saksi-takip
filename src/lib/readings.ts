@@ -34,6 +34,10 @@ export function isDemoMode() {
   return !process.env.DATABASE_URL;
 }
 
+export function hasDatabase() {
+  return Boolean(process.env.DATABASE_URL);
+}
+
 export function deviceId() {
   return process.env.DEVICE_ID ?? "esp32-main";
 }
@@ -61,10 +65,14 @@ function toReading(row: BucketRow): Reading {
   };
 }
 
-export async function getSnapshot(rangeMinutes: RangeMinutes = 60): Promise<Snapshot> {
+export async function getSnapshot(
+  rangeMinutes: RangeMinutes = 60,
+  mode?: Snapshot["mode"],
+): Promise<Snapshot> {
   const id = deviceId();
+  const view = mode ?? (isDemoMode() ? "demo" : "live");
 
-  if (isDemoMode()) {
+  if (view === "demo") {
     const readings = buildDemoReadings(rangeMinutes);
     const latest = readings[readings.length - 1] ?? null;
     return {

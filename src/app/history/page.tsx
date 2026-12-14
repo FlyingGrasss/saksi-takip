@@ -13,6 +13,7 @@ import {
 } from "@/lib/format";
 import { POTS } from "@/lib/pots";
 import { getSnapshot } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 
 export const metadata: Metadata = {
   title: "Geçmiş",
@@ -29,7 +30,7 @@ export default async function HistoryPage({
   await connection();
   const query = await searchParams;
   const range = parseRangeMinutes(query.minutes, 60);
-  const snapshot = await getSnapshot(range);
+  const snapshot = await getSnapshot(range, await resolveViewMode());
 
   const readings = snapshot.readings;
   const rangeLabel =

@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { Card, PageHeader, Pill } from "@/components/ui";
 import { POTS } from "@/lib/pots";
-import { deviceId, isDemoMode } from "@/lib/readings";
+import { deviceId } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 
 export const metadata: Metadata = {
   title: "Kurulum",
@@ -42,7 +43,7 @@ const ENV_VARS: Array<{
   {
     name: "DEMO_MODE",
     description:
-      "1 sentetik demo verisi, 0 canlı veri. Boşsa DATABASE_URL varlığına göre otomatik seçilir.",
+      "Açılış görünümü: 1 demo, 0 canlı. Cihaz verisi, veritabanı tanımlıysa her iki görünümde de kaydedilir.",
     tag: "Opsiyonel",
   },
   {
@@ -96,7 +97,7 @@ export default async function SetupPage() {
   const baseUrl = resolveBaseUrl(process.env.NEXT_PUBLIC_APP_URL, host);
   const endpoint = `${baseUrl}/api/ingest`;
 
-  const demo = isDemoMode();
+  const demo = (await resolveViewMode()) === "demo";
   const tokenConfigured = Boolean(process.env.INGEST_TOKEN);
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const id = deviceId();
@@ -119,6 +120,10 @@ export default async function SetupPage() {
               {demo ? "Sentetik veri" : "Gerçek ölçüm"}
             </span>
           </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            Üst çubuktaki Demo / Canlı düğmesi yalnızca görünümü değiştirir.
+            Cihaz verisi her iki görünümde de kaydedilir.
+          </p>
         </div>
 
         <div className="rounded-xl border border-line bg-surface px-4 py-3">

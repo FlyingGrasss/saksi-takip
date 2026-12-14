@@ -1,4 +1,4 @@
-﻿-- CreateSchema
+-- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateTable
@@ -21,4 +21,3 @@ CREATE INDEX "readings_deviceId_recordedAt_idx" ON "readings"("deviceId", "recor
 
 -- CreateIndex
 CREATE UNIQUE INDEX "readings_deviceId_sampleId_key" ON "readings"("deviceId", "sampleId");
-

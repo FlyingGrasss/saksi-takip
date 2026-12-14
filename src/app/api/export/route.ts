@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jsonError } from "@/lib/http";
 import { getSnapshot, readingToCsv } from "@/lib/readings";
+import { resolveViewMode } from "@/lib/view-mode";
 import type { RangeMinutes } from "@/lib/types";
 
 const ALLOWED_MINUTES = new Map<string, RangeMinutes>([
@@ -28,7 +29,7 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const snapshot = await getSnapshot(minutes);
+    const snapshot = await getSnapshot(minutes, await resolveViewMode());
     const csv = `\uFEFF${readingToCsv(snapshot.readings)}`;
 
     return new Response(csv, {

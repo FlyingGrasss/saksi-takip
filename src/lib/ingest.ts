@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { checkIngestRateLimit } from "@/lib/rate-limit";
-import { deviceId as defaultDeviceId, isDemoMode } from "@/lib/readings";
+import { deviceId as defaultDeviceId, hasDatabase } from "@/lib/readings";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -175,7 +175,7 @@ export async function handleIngest(request: Request): Promise<Response> {
     );
   }
 
-  if (isDemoMode()) {
+  if (!hasDatabase()) {
     return jsonResponse({ ok: true, stored: false, mode: "demo" });
   }
 
