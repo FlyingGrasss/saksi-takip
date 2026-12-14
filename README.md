@@ -1,5 +1,11 @@
 # Saksı Takip
 
+**Canlı:** <https://saksi-takip.vercel.app> · **Depo:**
+<https://github.com/FlyingGrasss/saksi-takip>
+
+Yayındaki sürüm demo modundadır: Supabase bağlanana kadar panel sentetik veri
+gösterir, cihaz verisi kabul etmez.
+
 ESP32 tabanlı bir okul projesi: altı saksıdaki bakır/çinko elektrot
 çiftlerinin ürettiği milivolt gerilimlerini, toprak sıcaklığını, toprak nemini
 ve hava sıcaklığı/nemini ölçer; sonuçları canlı bir panelde, geçmiş
