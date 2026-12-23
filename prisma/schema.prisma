@@ -29,3 +29,136 @@ model Reading {
   @@index([deviceId, recordedAt(sort: Desc)])
   @@map("readings")
 }
+
+// CHECK constraints, row level security and the six seeded pots live in
+// migrations/20261223000000_phase1_experiment; `db push` would skip them.
+
+enum MoistureGroup {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum AssetMime {
+  PDF
+  JPEG
+  PNG
+  WEBP
+}
+
+enum CreateReceiptKind {
+  LAB_RESULT
+  WEIGHT_ENTRY
+}
+
+/// One experiment pot. `id` is the fixed electrode channel (1..6), `number` is the label.
+model Pot {
+  id                     Int            @id @db.SmallInt
+  number                 Int            @unique @db.SmallInt
+  name                   String?        @db.VarChar(80)
+  moistureGroup          MoistureGroup?
+  startWeightG           Decimal?       @db.Decimal(9, 2)
+  targetWeightG          Decimal?       @db.Decimal(9, 2)
+  targetMoistureMinPct   Decimal?       @db.Decimal(5, 2)
+  targetMoistureMaxPct   Decimal?       @db.Decimal(5, 2)
+  soilType               String?        @db.VarChar(120)
+  electrodeSpacingMm     Decimal?       @db.Decimal(8, 2)
+  electrodeBurialDepthMm Decimal?       @db.Decimal(8, 2)
+  version                Int            @default(1)
+  createdAt              DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime       @default(now()) @updatedAt @db.Timestamptz(3)
+
+  weightEntries WeightEntry[]
+  labResults    LabResult[]
+  asset         ExperimentAsset?
+
+  @@map("pots")
+}
+
+/// Manual weigh-in. `id` is the client operation id.
+model WeightEntry {
+  id         String   @id @db.Uuid
+  potId      Int      @db.SmallInt
+  grams      Decimal  @db.Decimal(9, 2)
+  measuredAt DateTime @db.Timestamptz(3)
+  measuredBy String   @db.VarChar(80)
+  note       String?  @db.VarChar(500)
+  version    Int      @default(1)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  pot Pot @relation(fields: [potId], references: [id], onDelete: Restrict)
+
+  @@index([potId, measuredAt(sort: Desc), createdAt(sort: Desc), id(sort: Desc)])
+  @@map("weight_entries")
+}
+
+/// Laboratory report. `id` is the client operation id; a null pot means a common sample.
+model LabResult {
+  id             String   @id @db.Uuid
+  potId          Int?     @db.SmallInt
+  laboratoryName String   @db.VarChar(120)
+  analysisDate   DateTime @db.Date
+  version        Int      @default(1)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  pot        Pot?             @relation(fields: [potId], references: [id], onDelete: Restrict)
+  parameters LabParameter[]
+  asset      ExperimentAsset?
+
+  @@index([analysisDate(sort: Desc), id(sort: Desc)])
+  @@index([potId, analysisDate(sort: Desc), id(sort: Desc)])
+  @@map("lab_results")
+}
+
+/// One measured value. Exactly one of `numericValue` and `textValue` is set.
+model LabParameter {
+  labResultId  String   @db.Uuid
+  key          String   @db.VarChar(96)
+  customLabel  String?  @db.VarChar(80)
+  numericValue Decimal? @db.Decimal(20, 8)
+  textValue    String?  @db.VarChar(120)
+  unit         String?  @db.VarChar(32)
+  method       String   @db.VarChar(160)
+
+  labResult LabResult @relation(fields: [labResultId], references: [id], onDelete: Cascade)
+
+  @@id([labResultId, key])
+  @@map("lab_parameters")
+}
+
+/// Lab report PDF or pot photo. Exactly one owner is set.
+model ExperimentAsset {
+  id          String    @id @default(uuid()) @db.Uuid
+  potId       Int?      @unique @db.SmallInt
+  labResultId String?   @unique @db.Uuid
+  mime        AssetMime
+  bytes       Bytes
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  pot       Pot?       @relation(fields: [potId], references: [id], onDelete: Cascade)
+  labResult LabResult? @relation(fields: [labResultId], references: [id], onDelete: Cascade)
+
+  @@map("experiment_assets")
+}
+
+/// Remembers create operations. No relation on purpose: a late retry must not
+/// recreate a row that was deleted in the meantime.
+model ExperimentCreateReceipt {
+  id            String            @id @db.Uuid
+  kind          CreateReceiptKind
+  requestDigest String            @db.Char(64)
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@map("experiment_create_receipts")
+}
+
+/// Fixed-window counter for editor logins; written through raw SQL.
+model EditorLoginAttempt {
+  bucket      String   @id @db.VarChar(96)
+  count       Int
+  windowStart DateTime @db.Timestamptz(3)
+
+  @@map("editor_login_attempts")
+}
