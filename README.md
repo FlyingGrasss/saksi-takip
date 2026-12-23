@@ -28,6 +28,18 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
   gömme derinliği ve fotoğraf.
 - **Elle tartım ve su tahmini:** her tartım gram, zaman, ölçen kişi ve notla
   kaydedilir. Ayrıntılar: [Ağırlık ve su eksiği](#ağırlık-ve-su-eksiği).
+- **Sulama:** `/watering` sayfasında saksıların tahmini su ihtiyacı, elle
+  girilen sulama kayıtları, saksı başına ve günlük toplamlar ve pompa debisi
+  denemeleri. Debiden hesaplanan pompa süresi yalnızca bilgidir. Her saksının
+  kendi sayfasında da sulama geçmişi, toplam mL ve son sulama görünür.
+- **Bilimsel analiz:** `/analysis` sayfasında seçilen aralık için gerilimin
+  zamana, ortak sensör değerlerine, deney grubuna ve tartımlara göre grafikleri,
+  sulama öncesi ve sonrası karşılaştırması, günlük su kaybı ve özet
+  istatistikler. Her grafik PNG veya CSV olarak
+  indirilebilir.
+- **Cihaz durumu:** panelde Wi-Fi sinyali, SD kart, su deposu ve gönderilmeyi
+  bekleyen ölçüm sayısı. Cihazdan 120 saniyeden uzun süre istek gelmezse
+  çevrimdışı sayılır. Takılı olmayan parça "Bilinmiyor" görünür.
 - **Laboratuvar sonuçları:** `/lab-results` sayfasında bir saksıya veya ortak
   numuneye ait analizler; laboratuvar, tarih, parametre, birim, yöntem ve
   isteğe bağlı PDF raporu.
@@ -240,8 +252,20 @@ Aynı değeri Vercel ortam değişkenlerine ve
 Vercel build'i migration çalıştırmaz. Şema değiştiyse sıra önemlidir:
 
 1. `pnpm typecheck`, `pnpm lint` ve `pnpm test` geçmeli.
-2. Yeni ortam değişkenlerini Vercel'e ekleyin.
-3. `DIRECT_URL` hedef veritabanını gösterirken migration'ı uygulayın:
+2. Yeni ortam değişkenleri varsa Vercel'e ekleyin.
+3. Veritabanını yedekleyin ve yedeğin oluştuğunu kontrol edin.
+4. Veritabanının saat diliminin `UTC` olduğunu kontrol edin (Supabase SQL
+   Editor veya `psql`):
+
+   ```sql
+   SHOW timezone;
+   ```
+
+   Uygulamanın veritabanı bağdaştırıcısı (`@prisma/adapter-pg`) zamanları saat
+   farkı bilgisi olmadan yazar ve okur. Saat dilimi UTC değilse PostgreSQL bu
+   değerleri yerel saat sayar; kayıtlar saatlerce kayar. Sonuç `UTC` değilse
+   devam etmeyin.
+5. `DIRECT_URL` hedef veritabanını gösterirken migration'ı uygulayın:
 
    ```bash
    pnpm exec prisma migrate deploy
@@ -250,9 +274,15 @@ Vercel build'i migration çalıştırmaz. Şema değiştiyse sıra önemlidir:
    Veritabanı `db push` ile oluşturulduysa önce
    [Supabase kurulumu](#supabase-kurulumu) 4. adımdaki `migrate resolve`
    komutunu çalıştırın.
-4. Ancak bundan sonra kodu gönderin (push). Kod önce yayınlanırsa saksı
-   profilleri, tartımlar ve laboratuvar sonuçları tablolar oluşana kadar hata
-   verir.
+6. Ancak bundan sonra kodu gönderin (push). Kod önce yayınlanırsa yeni
+   tabloları kullanan bölümler tablolar oluşana kadar hata verir.
+7. Yeni site yayına girdikten sonra, en son yeni firmware'i karta yükleyin. Eski
+   sunucu `status` alanını tanımaz ve ölçümü `400` ile reddeder. Yeni sunucu
+   eski firmware ile çalışmaya devam eder.
+
+Bu sürümün migration'ı `20261224000000_watering_device`: `waterings`,
+`pump_calibrations` ve `device_status` tablolarını ekler, var olan tabloları ve
+satırları değiştirmez.
 
 ## API
 
@@ -273,6 +303,10 @@ Tüm yollar JSON döndürür; CSV dışa aktarımı hariç. Hatalar
 | `PATCH`, `DELETE` | `/api/pots/:id/weights/:weightId` | Tartımı düzenle veya sil | Düzenleme oturumu |
 | `POST` | `/api/lab-results` | Laboratuvar sonucu ekle | Düzenleme oturumu |
 | `PATCH`, `DELETE` | `/api/lab-results/:id` | Laboratuvar sonucunu düzenle veya sil | Düzenleme oturumu |
+| `POST` | `/api/waterings` | Sulama kaydı ekle | Düzenleme oturumu |
+| `PATCH`, `DELETE` | `/api/waterings/:id` | Sulama kaydını düzenle veya sil | Düzenleme oturumu |
+| `POST` | `/api/pump-calibrations` | Pompa debisi denemesi ekle | Düzenleme oturumu |
+| `PATCH`, `DELETE` | `/api/pump-calibrations/:id` | Debi denemesini düzenle veya sil | Düzenleme oturumu |
 
 `/pots/:id` ve `/api/pots/:id` içindeki kimlik sabit elektrot kanalıdır (1–6),
 sonradan değiştirilebilen saksı numarası değildir.
@@ -307,8 +341,34 @@ x-device-token: <INGEST_TOKEN>
 - `sampleId` cihaz başına benzersizdir; aynı kimlik tekrar gelirse kayıt
   çoğalmaz (idempotent yazma).
 - Başarılı yanıt: `2xx` (genellikle `200 {"ok":true}`).
-- `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı, `500`
-  beklenmeyen hata.
+- `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı (dakikada 30
+  istek), `500` beklenmeyen hata.
+
+İsteğe bağlı `status` nesnesi cihazın kendi durumunu bildirir:
+
+```json
+"status": {
+  "wifiRssi": -61,
+  "sdOk": true,
+  "tankOk": null,
+  "uptimeSeconds": 86400,
+  "pendingSamples": 0
+}
+```
+
+| Alan | Değer | `null` olabilir |
+| --- | --- | --- |
+| `wifiRssi` | tam sayı, −128 ile 0 arası (dBm) | Evet |
+| `sdOk` | `true` / `false` | Evet (takılı değil veya bilinmiyor) |
+| `tankOk` | `true` (su yeterli) / `false` (su düşük) | Evet (takılı değil veya bilinmiyor) |
+| `uptimeSeconds` | tam sayı, 0 ile 2147483647 arası | Hayır |
+| `pendingSamples` | tam sayı, 0 ile 2147483647 arası | Hayır |
+
+`status` gönderilirse beş alanın hepsi bulunmalıdır. Eksik, fazla veya sınır dışı
+alan varsa yalnızca durum yok sayılır, ölçüm yine kaydedilir. `status` olmayan
+istek yalnızca cihazın son görülme zamanını yeniler; eski durum değerleri 2 dakika
+sonra panelde "Son bilinen değer" olarak görünür. Durum yazılamazsa ölçüm yine
+kaydedilir.
 
 Örnek:
 
@@ -346,9 +406,24 @@ curl.exe -X POST "https://<proje>.vercel.app/api/ingest" \
       "airHumidity": 51.0,
       "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3]
     }
-  ]
+  ],
+  "device": {
+    "status": "ready",
+    "lastSeenSeconds": 3,
+    "statusSeconds": 3,
+    "wifiRssi": -61,
+    "sdOk": true,
+    "tankOk": null,
+    "uptimeSeconds": 86400,
+    "pendingSamples": 0
+  },
+  "serverTime": "2026-12-14T12:34:59.000Z"
 }
 ```
+
+`device` demo görünümünde `null`'dır. Cihaz henüz hiç görülmediyse
+`{"status":"none"}`, durum okunamadıysa `{"status":"error"}` döner; ölçümler
+bundan etkilenmez.
 
 ### `GET /api/export?minutes=1440`
 
@@ -381,7 +456,8 @@ gerekli ortam değişkenlerinin tanımlı olup olmadığını bildirir.
 sağlar. Grafikler deterministik sentetik serilerle üretilir; sayfa
 yenilendiğinde eğriler beklenmedik şekilde zıplamaz. Demo modu öğretmene
 cihazı kurmadan uygulamayı göstermek ve arayüz geliştirmek için vardır.
-Demo görünümünde saksı profili, tartım ve laboratuvar sonucu gösterilmez.
+Demo görünümünde saksı profili, tartım, sulama, cihaz durumu ve laboratuvar
+sonucu gösterilmez.
 
 Gerçek ölçümler için `DEMO_MODE=0` yapın, `DATABASE_URL` ve `INGEST_TOKEN`
 tanımlayın, ESP32'yi aynı token ile yapılandırın. `DEMO_MODE` yalnızca açılışta
@@ -393,9 +469,9 @@ tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve ü
 
 - **Bütün kayıtlar herkese açıktır.** Parola yalnızca düzenlemeyi korur. Adresi
   bilen herkes sensör verilerini, CSV'yi, saksı profillerini, tartımları,
-  laboratuvar sonuçlarını, yüklenen fotoğraf ve PDF'leri ve **ölçen kişilerin
-  adlarını** görebilir. Kişisel veya gizli bilgi yüklemeyin; ölçen kişi için
-  gerekirse takma ad kullanın.
+  sulamaları, laboratuvar sonuçlarını, yüklenen fotoğraf ve PDF'leri ve **ölçen
+  veya sulayan kişilerin adlarını** görebilir. Kişisel veya gizli bilgi
+  yüklemeyin; kişi adı yerine gerekirse takma ad kullanın.
 - **Düzenleme parolası ortaktır.** Kişi bazlı hesap veya yetki yoktur; bir
   kaydı kimin değiştirdiği tutulmaz.
 - **Dosyalar en fazla 4 MB olabilir.** Laboratuvar raporu PDF, saksı fotoğrafı
@@ -419,12 +495,13 @@ tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve ü
 
 ## Henüz yapılmayanlar
 
-- Sulama kayıtları
-- Bilimsel grafikler (ağırlık, sulama ve laboratuvar sonuçlarının gerilimle
-  karşılaştırılması)
+- Laboratuvar sonuçlarının gerilimle karşılaştırılması
 - Uygulama içinden sensör ve elektrot kalibrasyonu
 - Saksı başına toprak nemi ve toprak sıcaklığı
-- Tartım ve laboratuvar sonuçlarının CSV olarak dışa aktarılması
+- Tartım, sulama ve laboratuvar kayıtlarının tam listesinin CSV olarak dışa
+  aktarılması
+- Pompanın uygulamadan veya cihazdan çalıştırılması. Bu bilerek yoktur; pompa
+  yalnızca fiziksel düğmesiyle çalışır.
 
 ## Klasör yapısı
 

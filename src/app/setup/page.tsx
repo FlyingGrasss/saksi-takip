@@ -190,6 +190,15 @@ content-type: application/json
               gönderilirse aynı kimlik kullanılmalı. Değerler örnektir, gerçek
               ölçümlerle değişir.
             </p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              İsteğe bağlı status nesnesi cihazın durumunu bildirir. Gönderilirse
+              beş alanı da içermelidir: wifiRssi, sdOk, tankOk, uptimeSeconds ve
+              pendingSamples. İlk üçü bilinmiyorsa null olabilir.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              Önce veritabanını ve siteyi güncelleyin, yeni firmware’i en son
+              yükleyin. Eski sunucu status içeren ölçümleri reddeder.
+            </p>
           </div>
         </Card>
 
