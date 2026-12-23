@@ -1,6 +1,9 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
+// Live samples need 12 requests a minute. The firmware sends at most one stored
+// sample after each live one and stops at 24 a minute in total, so 30 covers a
+// backlog and leaves room for retries. Raise both limits together.
 const LIMIT = 30;
 const WINDOW_MS = 60_000;
 const MEMORY_SWEEP_MS = 60_000;

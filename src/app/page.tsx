@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { DashboardLive } from "@/components/dashboard/dashboard-live";
 import { toPotProfiles, type PotProfiles } from "@/components/dashboard/profiles";
 import { DemoBanner, PageHeader } from "@/components/ui";
+import { loadDeviceState } from "@/lib/device-status";
 import { getPotSummaries, safeErrorCode } from "@/lib/experiment/pots";
 import { getSnapshot } from "@/lib/readings";
 import { resolveViewMode, type ViewMode } from "@/lib/view-mode";
@@ -27,14 +28,18 @@ async function loadProfiles(mode: ViewMode): Promise<PotProfiles> {
 export default async function Page() {
   await connection();
   const mode = await resolveViewMode();
-  const [snapshot, pots] = await Promise.all([getSnapshot(60, mode), loadProfiles(mode)]);
+  const [snapshot, pots, device] = await Promise.all([
+    getSnapshot(60, mode),
+    loadProfiles(mode),
+    loadDeviceState(mode),
+  ]);
 
   return (
     <>
       <PageHeader title="Panel" description="6 saksı · son 1 saat" />
       {mode === "demo" ? <DemoBanner /> : null}
       {/* The key drops polled state and the running request when the view changes. */}
-      <DashboardLive key={mode} initialSnapshot={snapshot} pots={pots} />
+      <DashboardLive key={mode} initialSnapshot={snapshot} initialDevice={device} pots={pots} />
     </>
   );
 }

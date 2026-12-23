@@ -203,10 +203,12 @@ model PumpCalibration {
 
 /// Latest state reported by a device. Null means the part is not fitted or unknown.
 model DeviceStatus {
-  deviceId       String   @id @db.VarChar(64)
+  deviceId       String    @id @db.VarChar(64)
   /// Server arrival time; stored samples can carry a much older `recordedAt`.
-  lastSeenAt     DateTime @db.Timestamptz(3)
-  wifiRssi       Int?     @db.SmallInt
+  lastSeenAt     DateTime  @db.Timestamptz(3)
+  /// Arrival time of the last valid status; older than `lastSeenAt` when only readings come in.
+  statusAt       DateTime? @db.Timestamptz(3)
+  wifiRssi       Int?      @db.SmallInt
   sdOk           Boolean?
   tankOk         Boolean?
   uptimeSeconds  Int?

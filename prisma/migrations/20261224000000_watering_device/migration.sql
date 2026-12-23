@@ -40,6 +40,7 @@ CREATE TABLE "pump_calibrations" (
 CREATE TABLE "device_status" (
     "deviceId" VARCHAR(64) NOT NULL,
     "lastSeenAt" TIMESTAMPTZ(3) NOT NULL,
+    "statusAt" TIMESTAMPTZ(3),
     "wifiRssi" SMALLINT,
     "sdOk" BOOLEAN,
     "tankOk" BOOLEAN,

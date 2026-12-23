@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { loadDeviceState } from "@/lib/device-status";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { getSnapshot } from "@/lib/readings";
 import { resolveViewMode } from "@/lib/view-mode";
@@ -29,9 +30,14 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const snapshot = await getSnapshot(minutes, await resolveViewMode());
+    const mode = await resolveViewMode();
+    const [snapshot, device] = await Promise.all([
+      getSnapshot(minutes, mode),
+      loadDeviceState(mode),
+    ]);
     return jsonResponse({
       ...snapshot,
+      device,
       serverTime: new Date().toISOString(),
     });
   } catch (error) {

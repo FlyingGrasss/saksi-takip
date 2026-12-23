@@ -21,6 +21,32 @@ export type Snapshot = {
   lastSeenSeconds: number | null;
 };
 
+/** What the firmware reports about itself. Null means not fitted or not known. */
+export type DeviceStatusReport = {
+  wifiRssi: number | null;
+  sdOk: boolean | null;
+  tankOk: boolean | null;
+  uptimeSeconds: number;
+  pendingSamples: number;
+};
+
+export type DeviceState =
+  | { status: "error" }
+  /** The device has not been seen yet. */
+  | { status: "none" }
+  | {
+      status: "ready";
+      /** Since the last request of any kind, by server time. */
+      lastSeenSeconds: number;
+      /** Since the values below were reported; null when they never were. */
+      statusSeconds: number | null;
+      wifiRssi: number | null;
+      sdOk: boolean | null;
+      tankOk: boolean | null;
+      uptimeSeconds: number | null;
+      pendingSamples: number | null;
+    };
+
 export type PotAlert = {
   key: string;
   title: string;
@@ -37,4 +63,5 @@ export type IngestPayload = {
   airTempC?: number | null;
   airHumidity?: number | null;
   electrodeMv: number[];
+  status?: DeviceStatusReport;
 };

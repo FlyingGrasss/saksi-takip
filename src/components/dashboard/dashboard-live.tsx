@@ -4,10 +4,11 @@ import { AlertIcon } from "@/components/icons";
 import { AlertList, EmptyState } from "@/components/ui";
 import { formatClock } from "@/lib/format";
 import { buildAlerts } from "@/lib/thresholds";
-import type { Snapshot } from "@/lib/types";
+import type { DeviceState, Snapshot } from "@/lib/types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DeviceCard } from "./device-card";
 import { ElectrodeChartCard } from "./electrode-chart-card";
 import { channelNames, renameAlerts } from "./helpers";
 import { LiveStatus } from "./live-status";
@@ -19,7 +20,7 @@ import { SensorStats } from "./sensor-stats";
 const POLL_INTERVAL_MS = 5_000;
 const SNAPSHOT_URL = "/api/readings?minutes=60";
 
-type SnapshotResponse = Snapshot & { serverTime?: string };
+type SnapshotResponse = Snapshot & { serverTime?: string; device?: DeviceState | null };
 
 type SyncPoint = {
   serverTime: string | null;
@@ -30,9 +31,12 @@ type SyncPoint = {
 /** Render with `key={mode}`: one mounted instance only ever shows one mode. */
 export function DashboardLive({
   initialSnapshot,
+  initialDevice,
   pots,
 }: {
   initialSnapshot: Snapshot;
+  /** Null in the demo view. */
+  initialDevice: DeviceState | null;
   /** From the server render only; the poll below never reloads it. */
   pots: PotProfiles;
 }) {
@@ -44,6 +48,7 @@ export function DashboardLive({
     lastSeenSeconds: initialSnapshot.lastSeenSeconds,
     syncedAt: Date.now(),
   }));
+  const [device, setDevice] = useState<DeviceState | null>(initialDevice);
   const [streamLost, setStreamLost] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
@@ -54,7 +59,11 @@ export function DashboardLive({
     inFlightRef.current = true;
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 10_000);
 
     try {
       const response = await fetch(SNAPSHOT_URL, {
@@ -89,6 +98,7 @@ export function DashboardLive({
           null,
         lastSeenSeconds,
       });
+      setDevice(payload.device ?? (mode === "live" ? { status: "error" } : null));
       setSync({
         serverTime: payload.serverTime ?? null,
         lastSeenSeconds,
@@ -96,7 +106,9 @@ export function DashboardLive({
       });
       setStreamLost(false);
     } catch {
-      if (!controller.signal.aborted) setStreamLost(true);
+      // Unmounting and "retry" also abort; only a deadline means a lost stream.
+      const superseded = abortRef.current !== controller;
+      if (!superseded && (timedOut || !controller.signal.aborted)) setStreamLost(true);
     } finally {
       window.clearTimeout(timeoutId);
       if (abortRef.current === controller) {
@@ -180,6 +192,15 @@ export function DashboardLive({
           </Link>
         </EmptyState>
       )}
+
+      {mode === "live" && device ? (
+        <DeviceCard
+          device={device}
+          syncedAt={sync.syncedAt}
+          streamLost={streamLost}
+          lastReadingAt={snapshot.latest?.recordedAt ?? null}
+        />
+      ) : null}
 
       <div className="mb-2 mt-6 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold text-ink">Saksılar</h2>

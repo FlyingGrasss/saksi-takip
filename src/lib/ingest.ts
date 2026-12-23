@@ -1,10 +1,21 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { recordDeviceStatus } from "@/lib/device-status";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { checkIngestRateLimit } from "@/lib/rate-limit";
 import { deviceId as defaultDeviceId, hasDatabase } from "@/lib/readings";
 
 const MAX_BODY_BYTES = 16 * 1024;
+
+const MAX_INT4 = 2_147_483_647;
+
+const statusSchema = z.strictObject({
+  wifiRssi: z.int().min(-128).max(0).nullable(),
+  sdOk: z.boolean().nullable(),
+  tankOk: z.boolean().nullable(),
+  uptimeSeconds: z.int().min(0).max(MAX_INT4),
+  pendingSamples: z.int().min(0).max(MAX_INT4),
+});
 
 const ingestSchema = z
   .strictObject({
@@ -16,6 +27,8 @@ const ingestSchema = z
     airTempC: z.number().min(-40).max(85).nullable().optional(),
     airHumidity: z.number().min(0).max(100).nullable().optional(),
     electrodeMv: z.array(z.number().finite().min(0).max(5_000)).length(6),
+    // Optional and checked on its own, so a bad status cannot cost a reading.
+    status: z.unknown().optional(),
   })
   .refine(
     (payload) =>
@@ -57,6 +70,7 @@ function errorCode(error: unknown): string | undefined {
 }
 
 export async function handleIngest(request: Request): Promise<Response> {
+  const receivedAt = new Date();
   const mediaType = request.headers
     .get("content-type")
     ?.split(";")[0]
@@ -165,6 +179,12 @@ export async function handleIngest(request: Request): Promise<Response> {
   }
 
   const payload = parsed.data;
+  const status = statusSchema.optional().safeParse(payload.status);
+  if (!status.success) {
+    console.warn("[api/ingest] invalid device status ignored", {
+      fields: status.error.issues.map((issue) => issue.path.join(".") || "(root)"),
+    });
+  }
   const configuredDeviceId = defaultDeviceId();
 
   if (payload.deviceId && payload.deviceId !== configuredDeviceId) {
@@ -198,6 +218,7 @@ export async function handleIngest(request: Request): Promise<Response> {
       },
       select: { recordedAt: true },
     });
+    await recordDeviceStatus(deviceId, receivedAt, status.data);
 
     return jsonResponse({
       ok: true,
@@ -206,6 +227,7 @@ export async function handleIngest(request: Request): Promise<Response> {
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
+      await recordDeviceStatus(deviceId, receivedAt, status.data);
       return jsonResponse({ ok: true, stored: false, duplicate: true });
     }
 
