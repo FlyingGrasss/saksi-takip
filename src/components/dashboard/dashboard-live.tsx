@@ -1,14 +1,19 @@
 "use client";
 
 import { AlertIcon } from "@/components/icons";
-import { AlertList } from "@/components/ui";
+import { AlertList, EmptyState } from "@/components/ui";
 import { formatClock } from "@/lib/format";
 import { buildAlerts } from "@/lib/thresholds";
 import type { Snapshot } from "@/lib/types";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ElectrodeChartCard } from "./electrode-chart-card";
+import { channelNames, renameAlerts } from "./helpers";
 import { LiveStatus } from "./live-status";
 import { PotGrid } from "./pot-grid";
+import type { PotProfiles } from "./profiles";
+import { ProfilesError } from "./profiles-error";
 import { SensorStats } from "./sensor-stats";
 
 const POLL_INTERVAL_MS = 5_000;
@@ -22,11 +27,17 @@ type SyncPoint = {
   syncedAt: number;
 };
 
+/** Render with `key={mode}`: one mounted instance only ever shows one mode. */
 export function DashboardLive({
   initialSnapshot,
+  pots,
 }: {
   initialSnapshot: Snapshot;
+  /** From the server render only; the poll below never reloads it. */
+  pots: PotProfiles;
 }) {
+  const router = useRouter();
+  const mode = initialSnapshot.mode;
   const [snapshot, setSnapshot] = useState<Snapshot>(initialSnapshot);
   const [sync, setSync] = useState<SyncPoint>(() => ({
     serverTime: null,
@@ -55,6 +66,13 @@ export function DashboardLive({
       const payload = (await response.json()) as SnapshotResponse;
       if (!payload || !Array.isArray(payload.readings)) {
         throw new Error("Geçersiz yanıt");
+      }
+      if (controller.signal.aborted) return;
+      if (payload.mode !== mode) {
+        // The view cookie changed, maybe in another tab: drop these rows and let
+        // the server render the page again in the new mode.
+        router.refresh();
+        return;
       }
 
       const syncedAt = Date.now();
@@ -86,7 +104,7 @@ export function DashboardLive({
         inFlightRef.current = false;
       }
     }
-  }, []);
+  }, [mode, router]);
 
   const retry = useCallback(() => {
     abortRef.current?.abort();
@@ -114,9 +132,11 @@ export function DashboardLive({
     };
   }, [load]);
 
+  const names = channelNames(pots);
+
   return (
     <div>
-      <AlertList alerts={buildAlerts(snapshot.latest)} />
+      <AlertList alerts={renameAlerts(buildAlerts(snapshot.latest), names)} />
 
       {streamLost ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f0dfb9] bg-[#fdf8ec] px-3 py-2">
@@ -134,25 +154,54 @@ export function DashboardLive({
         </div>
       ) : null}
 
-      <div className="mb-3">
-        <LiveStatus
-          lastSeenSeconds={sync.lastSeenSeconds}
-          syncedAt={sync.syncedAt}
-          disconnected={streamLost}
-        />
+      {/* Synthetic data must not be announced as a live device. */}
+      {mode === "live" ? (
+        <div className="mb-3">
+          <LiveStatus
+            lastSeenSeconds={sync.lastSeenSeconds}
+            syncedAt={sync.syncedAt}
+            disconnected={streamLost}
+          />
+        </div>
+      ) : null}
+
+      {snapshot.latest ? (
+        <SensorStats snapshot={snapshot} />
+      ) : (
+        <EmptyState
+          title="Henüz ölçüm yok"
+          description="Cihaz bağlandığında elektrot gerilimleri ve sensör verileri burada görünür. Bağlantıyı kurmak için kurulum adımlarını izleyin."
+        >
+          <Link
+            href="/setup"
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:border-[#a1a1aa]"
+          >
+            Kuruluma git
+          </Link>
+        </EmptyState>
+      )}
+
+      <div className="mb-2 mt-6 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-sm font-semibold text-ink">Saksılar</h2>
+        {pots.status === "ready" ? (
+          <p className="text-xs text-muted">
+            Su eksiği = hedef − güncel ağırlık · 1 g ≈ 1 mL
+          </p>
+        ) : null}
       </div>
+      {pots.status === "error" ? <ProfilesError /> : null}
+      <PotGrid snapshot={snapshot} pots={pots} />
 
-      <SensorStats snapshot={snapshot} />
-
-      <h2 className="mb-2 mt-6 text-sm font-semibold text-ink">Saksılar</h2>
-      <PotGrid readings={snapshot.readings} />
-
-      <ElectrodeChartCard readings={snapshot.readings} />
+      {snapshot.latest ? (
+        <ElectrodeChartCard readings={snapshot.readings} names={names} />
+      ) : null}
 
       <footer className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted">
         <p>
           Cihaz:{" "}
-          <span className="font-mono text-[11px] text-ink">{snapshot.deviceId}</span>
+          <span className="font-mono text-[11px] text-ink">
+            {mode === "demo" ? "demo" : snapshot.deviceId}
+          </span>
         </p>
         <p>
           Son ölçüm:{" "}

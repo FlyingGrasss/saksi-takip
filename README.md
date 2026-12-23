@@ -3,8 +3,10 @@
 **Canlı:** <https://saksi-takip.vercel.app> · **Depo:**
 <https://github.com/FlyingGrasss/saksi-takip>
 
-Yayındaki sürüm demo modundadır: Supabase bağlanana kadar panel sentetik veri
-gösterir, cihaz verisi kabul etmez.
+Üst çubuktaki **Demo / Canlı** düğmesi sentetik seri ile veritabanındaki gerçek
+kayıtlar arasında geçiş yapar; düğme yalnızca veritabanı tanımlıysa görünür.
+Sayfaları görüntülemek için giriş gerekmez, kayıt eklemek ve düzenlemek için
+ortak düzenleme parolası gerekir.
 
 ESP32 tabanlı bir okul projesi: altı saksıdaki bakır/çinko elektrot
 çiftlerinin ürettiği milivolt gerilimlerini, toprak sıcaklığını, toprak nemini
@@ -19,7 +21,16 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
 - **Canlı panel:** son ölçüm, bağlantı durumu, toprak/hava sıcaklığı, toprak
   nemi ve hava nemi.
 - **Altı saksı:** her saksı için ayrı elektrot gerilimi, renk kodu ve
-  düşük/dengeli/yüksek durumu; bant dışı değerlerde uyarı.
+  düşük/dengeli/yüksek durumu; bant dışı değerlerde uyarı. Toprak nemi ve toprak
+  sıcaklığı tek bir **ortak sensörden** gelir, saksı başına ölçülmez.
+- **Saksı profilleri:** numara, ad, deney grubu (düşük/orta/yüksek nem),
+  başlangıç ve hedef ağırlık, hedef nem aralığı, toprak türü, elektrot aralığı,
+  gömme derinliği ve fotoğraf.
+- **Elle tartım ve su tahmini:** her tartım gram, zaman, ölçen kişi ve notla
+  kaydedilir. Ayrıntılar: [Ağırlık ve su eksiği](#ağırlık-ve-su-eksiği).
+- **Laboratuvar sonuçları:** `/lab-results` sayfasında bir saksıya veya ortak
+  numuneye ait analizler; laboratuvar, tarih, parametre, birim, yöntem ve
+  isteğe bağlı PDF raporu.
 - **Geçmiş + CSV:** 1 saat, 6 saat, 24 saat ve 7 gün aralıklarında grafik;
   seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
 - **Kurulum:** uygulama içinde token, ortam değişkenleri, kalibrasyon ve
@@ -42,8 +53,8 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
 
 ## Yerel çalıştırma
 
-Gereksinimler: Node.js 22+ (Prisma 7 için en az 22.12) ve pnpm 12 (proje
-`packageManager` alanıyla sabitlenmiştir).
+Gereksinimler: Node.js 22.18+ (testler ve parola betiği TypeScript dosyalarını
+doğrudan yükler) ve pnpm 12 (proje `packageManager` alanıyla sabitlenmiştir).
 
 ```bash
 pnpm install
@@ -79,6 +90,58 @@ Gerçek veriyle çalışmak için `DEMO_MODE="0"` yapın ve aşağıdaki Supabas
 adımlarını uygulayın. `DEMO_MODE` boş bırakılırsa `DATABASE_URL` yokken demo,
 varsa canlı mod açılır.
 
+### Kontroller
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test
+```
+
+`pnpm test` Node'un yerleşik test aracını kullanır (Node 22.18+), veritabanına
+bağlanmaz.
+
+## Ağırlık ve su eksiği
+
+- **Güncel ağırlık** en yeni tartımdır; başlangıç ağırlığı bunun yerine
+  kullanılmaz.
+- **Tahmini su eksiği** = hedef ağırlık − güncel ağırlık, 1 g ≈ 1 mL kabulüyle.
+  Hedefe ulaşıldıysa 0 mL, iki değerden biri eksikse "Veri yok" görünür.
+- Tahmin bitkinin büyümesini ve son tartımdan sonraki buharlaşmayı hesaba
+  katmaz.
+- Değer yalnızca bilgi verir. **Uygulama pompayı çalıştırmaz; pompa yalnızca
+  üzerindeki fiziksel düğmeyle çalışır.**
+- Panel ağırlıkları sayfa açılırken okur. 5 saniyede bir yenilenen kısım
+  yalnızca sensör verisidir; yeni tartımı görmek için sayfayı yenileyin.
+
+## Düzenleme girişi
+
+Kayıt eklemek, düzenlemek ve silmek için `/editor/login` sayfasında ortak
+parolayla giriş yapılır; oturum 8 saat sürer. Kişisel hesap yoktur. Yazma
+yalnızca **Canlı** görünümde açıktır.
+
+1. Parolanın hash'ini üretin (en az 12 karakter). Betik parolayı gizli sorar;
+   parolayı komut satırına yazmayın:
+
+   ```bash
+   node scripts/hash-editor-password.mjs
+   ```
+
+   Çıktı `EDITOR_PASSWORD_HASH` değeridir.
+2. Paroladan bağımsız, en az 32 baytlık bir `EDITOR_SESSION_SECRET` üretin:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+3. `APP_ORIGIN` için sitenin tam kökenini sonda `/` olmadan yazın, ör.
+   `https://saksi.vercel.app`. `https` zorunludur; `http` yalnızca yerel
+   geliştirmede `localhost`, `127.0.0.1` veya `[::1]` için geçerlidir.
+
+Üç değerden biri eksik veya geçersizse giriş ve kayıt kapalı kalır (`503`),
+sayfalar okunmaya devam eder. Hash veya gizli anahtar değişirse açık
+oturumların hepsi kapanır.
+
 ## Ortam değişkenleri
 
 | Değişken | Zorunlu | Açıklama |
@@ -89,6 +152,9 @@ varsa canlı mod açılır.
 | `DEVICE_ID` | Hayır | Varsayılan `esp32-main`; panelin izlediği cihaz |
 | `NEXT_PUBLIC_APP_URL` | Hayır | Kurulum sayfasındaki örnek uç nokta adresi; canlı site URL'si (ör. `https://saksi.vercel.app`) |
 | `DEMO_MODE` | Hayır | `1` sentetik veri, `0` gerçek veritabanı |
+| `EDITOR_PASSWORD_HASH` | Düzenleme için | Ortak parolanın hash'i; parolanın kendisi değil |
+| `EDITOR_SESSION_SECRET` | Düzenleme için | Oturum çerezlerini imzalayan, en az 32 baytlık rastgele değer |
+| `APP_ORIGIN` | Düzenleme için | Sitenin tam kökeni, ör. `https://saksi.vercel.app` |
 | `UPSTASH_REDIS_REST_URL` | Hayır | Vercel'de kalıcı hız sınırı için |
 | `UPSTASH_REDIS_REST_TOKEN` | Hayır | Upstash erişim anahtarı |
 
@@ -124,13 +190,19 @@ Aynı değeri Vercel ortam değişkenlerine ve
 4. Şemayı uygulayın. `prisma.config.ts` CLI için `DIRECT_URL` kullanır:
 
    ```bash
-   pnpm prisma migrate dev --name init
+   pnpm exec prisma migrate deploy
    ```
 
-   Hızlı prototip için migration yerine:
+   `prisma db push` (`pnpm db:push`) **kullanmayın**: migration'daki `CHECK`
+   kısıtlarını, satır düzeyi güvenliği (RLS) ve altı saksının başlangıç
+   kayıtlarını atlar; saksı sayfaları bu kayıtlar olmadan çalışmaz.
+
+   Veritabanı ilk başta `db push` ile oluşturulduysa `readings` tablosu zaten
+   vardır. `migrate deploy` öncesinde ilk migration'ı bir kez uygulanmış olarak
+   işaretleyin:
 
    ```bash
-   pnpm prisma db push
+   pnpm exec prisma migrate resolve --applied 20261214000000_init
    ```
 
 5. `pnpm dev` ile canlı modu açın. Veri geldikçe panel dolar.
@@ -155,11 +227,32 @@ Aynı değeri Vercel ortam değişkenlerine ve
    - `DEMO_MODE=0`
    - `NEXT_PUBLIC_APP_URL=https://<proje>.vercel.app` (isteğe bağlı;
      `/setup` sayfasında gösterilen örnek uç noktayı düzeltir)
+   - Düzenleme için: `EDITOR_PASSWORD_HASH`, `EDITOR_SESSION_SECRET`,
+     `APP_ORIGIN`
    - İsteğe bağlı: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`
 3. Deploy sonrasında panel adresini açın. Cihaz için `API_URL` şu olmalıdır:
    `https://<proje>.vercel.app/api/ingest`
 4. Aynı `INGEST_TOKEN` değerini firmware `secrets.h` dosyasına yazıp kartı
    yeniden yükleyin. Ayrıntılar: [`firmware/README.md`](firmware/README.md).
+
+### Yeni sürüm yayınlama sırası
+
+Vercel build'i migration çalıştırmaz. Şema değiştiyse sıra önemlidir:
+
+1. `pnpm typecheck`, `pnpm lint` ve `pnpm test` geçmeli.
+2. Yeni ortam değişkenlerini Vercel'e ekleyin.
+3. `DIRECT_URL` hedef veritabanını gösterirken migration'ı uygulayın:
+
+   ```bash
+   pnpm exec prisma migrate deploy
+   ```
+
+   Veritabanı `db push` ile oluşturulduysa önce
+   [Supabase kurulumu](#supabase-kurulumu) 4. adımdaki `migrate resolve`
+   komutunu çalıştırın.
+4. Ancak bundan sonra kodu gönderin (push). Kod önce yayınlanırsa saksı
+   profilleri, tartımlar ve laboratuvar sonuçları tablolar oluşana kadar hata
+   verir.
 
 ## API
 
@@ -171,7 +264,18 @@ Tüm yollar JSON döndürür; CSV dışa aktarımı hariç. Hatalar
 | `POST` | `/api/ingest` | ESP32 ölçümünü kaydet | `x-device-token` başlığı |
 | `GET` | `/api/readings?minutes=60` | Panel/grafik verisi | Yok (herkese açık) |
 | `GET` | `/api/export?minutes=1440` | CSV indir | Yok (herkese açık) |
-| `GET` | `/api/health` | Servis ve veritabanı sağlık kontrolü | Yok |
+| `GET` | `/api/health` | Mod ve yapılandırma durumu | Yok |
+| `GET` | `/api/experiment-assets/:id` | Saksı fotoğrafı veya PDF raporu | Yok (herkese açık) |
+| `POST` | `/api/editor/session` | Düzenleme girişi | Ortak parola |
+| `POST` | `/api/editor/logout` | Düzenleme çıkışı | Düzenleme oturumu |
+| `PATCH` | `/api/pots/:id` | Saksı profilini güncelle | Düzenleme oturumu |
+| `POST` | `/api/pots/:id/weights` | Tartım ekle | Düzenleme oturumu |
+| `PATCH`, `DELETE` | `/api/pots/:id/weights/:weightId` | Tartımı düzenle veya sil | Düzenleme oturumu |
+| `POST` | `/api/lab-results` | Laboratuvar sonucu ekle | Düzenleme oturumu |
+| `PATCH`, `DELETE` | `/api/lab-results/:id` | Laboratuvar sonucunu düzenle veya sil | Düzenleme oturumu |
+
+`/pots/:id` ve `/api/pots/:id` içindeki kimlik sabit elektrot kanalıdır (1–6),
+sonradan değiştirilebilen saksı numarası değildir.
 
 ### `POST /api/ingest`
 
@@ -277,6 +381,7 @@ gerekli ortam değişkenlerinin tanımlı olup olmadığını bildirir.
 sağlar. Grafikler deterministik sentetik serilerle üretilir; sayfa
 yenilendiğinde eğriler beklenmedik şekilde zıplamaz. Demo modu öğretmene
 cihazı kurmadan uygulamayı göstermek ve arayüz geliştirmek için vardır.
+Demo görünümünde saksı profili, tartım ve laboratuvar sonucu gösterilmez.
 
 Gerçek ölçümler için `DEMO_MODE=0` yapın, `DATABASE_URL` ve `INGEST_TOKEN`
 tanımlayın, ESP32'yi aynı token ile yapılandırın. `DEMO_MODE` yalnızca açılışta
@@ -286,10 +391,16 @@ tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve ü
 
 ## Bilinen sınırlar
 
-- **Panelde oturum açma yoktur.** Adresi bilen herkes sensör verilerini ve
-  CSV'yi görebilir. Okul projesi kapsamında kişisel veri veya gizli bilgi
-  yüklemeyin. Gerçek bir dağıtımda kimlik doğrulama ve yetkilendirme
-  eklenmelidir.
+- **Bütün kayıtlar herkese açıktır.** Parola yalnızca düzenlemeyi korur. Adresi
+  bilen herkes sensör verilerini, CSV'yi, saksı profillerini, tartımları,
+  laboratuvar sonuçlarını, yüklenen fotoğraf ve PDF'leri ve **ölçen kişilerin
+  adlarını** görebilir. Kişisel veya gizli bilgi yüklemeyin; ölçen kişi için
+  gerekirse takma ad kullanın.
+- **Düzenleme parolası ortaktır.** Kişi bazlı hesap veya yetki yoktur; bir
+  kaydı kimin değiştirdiği tutulmaz.
+- **Dosyalar en fazla 4 MB olabilir.** Laboratuvar raporu PDF, saksı fotoğrafı
+  JPEG, PNG veya WebP olmalıdır. PDF yüklendiği gibi saklanır, belge içindeki
+  kişisel bilgiler silinmez.
 - **ESP32 ADC'si sınırlıdır.** Dahili ADC 12 bittir, WiFi açıkken gürültülüdür
   ve ADC2 pinleri kullanılamaz. Bu yüzden altı elektrot için ADS1115
   önerilir; `USE_ADS1115 0` yalnızca hızlı test içindir ve toprak nemi
@@ -306,6 +417,15 @@ tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve ü
   bağlantıyı şifreler ama sunucu kimliğini doğrulamaz; CA sabitleme adımları
   firmware README'sindedir.
 
+## Henüz yapılmayanlar
+
+- Sulama kayıtları
+- Bilimsel grafikler (ağırlık, sulama ve laboratuvar sonuçlarının gerilimle
+  karşılaştırılması)
+- Uygulama içinden sensör ve elektrot kalibrasyonu
+- Saksı başına toprak nemi ve toprak sıcaklığı
+- Tartım ve laboratuvar sonuçlarının CSV olarak dışa aktarılması
+
 ## Klasör yapısı
 
 ```text
@@ -313,5 +433,7 @@ src/app            sayfalar ve API route'ları
 src/components     panel bileşenleri
 src/lib            veri, demo, biçimlendirme ve eşikler
 prisma             şema ve migration'lar
+scripts            düzenleme parolası hash betiği
+tests              Node test dosyaları
 firmware/          ESP32 sketch'i ve Türkçe kurulum kılavuzu
 ```

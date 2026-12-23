@@ -4,10 +4,17 @@ import { POTS } from "@/lib/pots";
 import type { Reading } from "@/lib/types";
 import { alignedChannelValues } from "./helpers";
 
-export function ElectrodeChartCard({ readings }: { readings: Reading[] }) {
+export function ElectrodeChartCard({
+  readings,
+  names,
+}: {
+  readings: Reading[];
+  /** Unique series names in channel order. */
+  names: string[];
+}) {
   const times = readings.map((reading) => reading.recordedAt);
   const series = POTS.map((pot) => ({
-    label: pot.name,
+    label: names[pot.index] ?? pot.name,
     color: pot.color,
     values: alignedChannelValues(readings, pot.index),
   }));

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { connection } from "next/server";
 import { DashboardLive } from "@/components/dashboard/dashboard-live";
-import { DemoBanner, EmptyState, PageHeader } from "@/components/ui";
+import { toPotProfiles, type PotProfiles } from "@/components/dashboard/profiles";
+import { DemoBanner, PageHeader } from "@/components/ui";
+import { getPotSummaries, safeErrorCode } from "@/lib/experiment/pots";
 import { getSnapshot } from "@/lib/readings";
-import { resolveViewMode } from "@/lib/view-mode";
+import { resolveViewMode, type ViewMode } from "@/lib/view-mode";
 
 // The panel always reflects the current request.
 
@@ -12,29 +13,28 @@ export const metadata: Metadata = {
   title: "Panel",
 };
 
+/** Fails on its own, so missing weights cannot hide the sensor data. */
+async function loadProfiles(mode: ViewMode): Promise<PotProfiles> {
+  if (mode === "demo") return { status: "demo" };
+  try {
+    return { status: "ready", items: toPotProfiles(await getPotSummaries()) };
+  } catch (error) {
+    console.error("[panel] pot summaries read failed", { code: safeErrorCode(error) });
+    return { status: "error" };
+  }
+}
+
 export default async function Page() {
   await connection();
-  const snapshot = await getSnapshot(60, await resolveViewMode());
+  const mode = await resolveViewMode();
+  const [snapshot, pots] = await Promise.all([getSnapshot(60, mode), loadProfiles(mode)]);
 
   return (
     <>
       <PageHeader title="Panel" description="6 saksı · son 1 saat" />
-      {snapshot.mode === "demo" ? <DemoBanner /> : null}
-      {snapshot.latest ? (
-        <DashboardLive initialSnapshot={snapshot} />
-      ) : (
-        <EmptyState
-          title="Henüz ölçüm yok"
-          description="Cihaz bağlandığında elektrot gerilimleri ve sensör verileri burada görünür. Bağlantıyı kurmak için kurulum adımlarını izleyin."
-        >
-          <Link
-            href="/setup"
-            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:border-[#a1a1aa]"
-          >
-            Kuruluma git
-          </Link>
-        </EmptyState>
-      )}
+      {mode === "demo" ? <DemoBanner /> : null}
+      {/* The key drops polled state and the running request when the view changes. */}
+      <DashboardLive key={mode} initialSnapshot={snapshot} pots={pots} />
     </>
   );
 }

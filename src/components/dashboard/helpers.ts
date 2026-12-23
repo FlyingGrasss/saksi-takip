@@ -1,4 +1,31 @@
-import type { Reading } from "@/lib/types";
+import { POTS } from "@/lib/pots";
+import type { PotAlert, Reading } from "@/lib/types";
+import type { PotProfiles } from "./profiles";
+
+export const NO_DATA = "Veri yok";
+
+/**
+ * Short unique names in channel order, for the chart and the alerts. The number
+ * is editable, so live view never assumes that it equals the channel.
+ */
+export function channelNames(pots: PotProfiles): string[] {
+  return POTS.map((pot) => {
+    if (pots.status === "demo") return pot.name;
+    const profile =
+      pots.status === "ready" ? pots.items.find((item) => item.id === pot.index + 1) : null;
+    return profile ? `${profile.number}. Saksı` : `Kanal ${pot.index + 1}`;
+  });
+}
+
+/** Electrode alerts are built with channel names; show the edited numbers. */
+export function renameAlerts(alerts: PotAlert[], names: string[]): PotAlert[] {
+  return alerts.map((alert) => {
+    const pot = POTS.find((item) => alert.key.startsWith(`pot-${item.index}-`));
+    return pot
+      ? { ...alert, title: alert.title.replace(pot.name, () => names[pot.index] ?? pot.name) }
+      : alert;
+  });
+}
 
 /** Reads one electrode channel, tolerating short or malformed rows. */
 export function channelValue(

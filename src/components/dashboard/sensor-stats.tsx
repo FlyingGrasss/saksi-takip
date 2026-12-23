@@ -1,12 +1,14 @@
 import { Stat } from "@/components/ui";
 import { formatNumber } from "@/lib/format";
 import type { Reading, Snapshot } from "@/lib/types";
+import { NO_DATA } from "./helpers";
 
 type SensorKey = "soilTempC" | "soilMoisture" | "airTempC" | "airHumidity";
 
 const SENSORS: ReadonlyArray<{ key: SensorKey; label: string; unit: string }> = [
-  { key: "soilTempC", label: "Toprak Sıcaklığı", unit: "°C" },
-  { key: "soilMoisture", label: "Toprak Nemi", unit: "%" },
+  // One probe for the whole device, so these never belong to a single pot.
+  { key: "soilTempC", label: "Toprak Sıcaklığı (ortak sensör)", unit: "°C" },
+  { key: "soilMoisture", label: "Toprak Nemi (ortak sensör)", unit: "%" },
   { key: "airTempC", label: "Hava Sıcaklığı", unit: "°C" },
   { key: "airHumidity", label: "Hava Nemi", unit: "%" },
 ];
@@ -44,8 +46,8 @@ export function SensorStats({ snapshot }: { snapshot: Snapshot }) {
           <Stat
             key={key}
             label={label}
-            value={formatNumber(value, 1)}
-            unit={unit}
+            value={value === null ? NO_DATA : formatNumber(value, 1)}
+            unit={value === null ? undefined : unit}
             hint={deltaHint(snapshot.readings, key, value, unit)}
           />
         );
