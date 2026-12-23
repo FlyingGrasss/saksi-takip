@@ -4,11 +4,13 @@ import { MainNav } from "./nav";
 import { LeafIcon } from "./icons";
 import { ModeToggle } from "./mode-toggle";
 import { InstallButton } from "./install-button";
+import { EditorControl } from "./editor-control";
+import { getEditorSession } from "@/lib/editor/guard";
 import { hasDatabase } from "@/lib/readings";
 import { resolveViewMode } from "@/lib/view-mode";
 
 export async function AppShell({ children }: { children: ReactNode }) {
-  const mode = await resolveViewMode();
+  const [mode, editor] = await Promise.all([resolveViewMode(), getEditorSession()]);
 
   return (
     <>
@@ -32,6 +34,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 items-center gap-2">
             <ModeToggle mode={mode} canLive={hasDatabase()} />
             <InstallButton />
+            <EditorControl csrfToken={editor?.csrfToken ?? null} />
             <MainNav variant="top" />
           </div>
         </div>

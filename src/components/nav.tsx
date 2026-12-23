@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
-import { GridIcon, HistoryIcon, SlidersIcon } from "./icons";
+import { FlaskIcon, GridIcon, HistoryIcon, SlidersIcon } from "./icons";
 
 const items = [
   { href: "/", label: "Panel", Icon: GridIcon },
   { href: "/history", label: "Geçmiş", Icon: HistoryIcon },
+  { href: "/lab-results", label: "Laboratuvar", Icon: FlaskIcon },
   { href: "/setup", label: "Kurulum", Icon: SlidersIcon },
 ];
 
@@ -32,12 +33,12 @@ export function MainNav({ variant }: { variant: "top" | "bottom" }) {
           {items.map(({ href, label, Icon }) => {
             const active = isActive(pathname, href);
             return (
-              <li key={href} className="flex-1">
+              <li key={href} className="min-w-0 flex-1">
                 <Link
                   href={href}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex flex-col items-center gap-1 px-2 py-2.5 text-[11px] font-medium transition-colors",
+                    "flex flex-col items-center gap-1 px-1 py-2.5 text-[11px] font-medium transition-colors",
                     active ? "text-ink" : "text-muted hover:text-ink",
                   )}
                 >
