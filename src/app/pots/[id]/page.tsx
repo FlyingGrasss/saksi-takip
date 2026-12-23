@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { Suspense } from "react";
 import { MultiLineChart } from "@/components/chart";
 import { ArrowLeftIcon } from "@/components/icons";
 import { RangeTabs, parseRangeMinutes } from "@/components/range-tabs";
@@ -11,10 +12,15 @@ import {
   formatDateTime,
   formatMv,
 } from "@/lib/format";
+import { getEditorSession } from "@/lib/editor/guard";
+import { getPot, safeErrorCode } from "@/lib/experiment/pots";
+import { getWeightPage, parsePageParam } from "@/lib/experiment/weights";
 import { potByIndex } from "@/lib/pots";
 import { getSnapshot } from "@/lib/readings";
+import type { RangeMinutes, Snapshot } from "@/lib/types";
 import { resolveViewMode } from "@/lib/view-mode";
 import { STATUS_LABELS, potStatus } from "@/lib/thresholds";
+import { ProfileSection, SectionError, WateringsSection, WeightsSection } from "./sections";
 
 type PotPageProps = {
   params: Promise<{ id: string }>;
@@ -39,17 +45,170 @@ export async function generateMetadata({
   };
 }
 
+type PotChannel = NonNullable<ReturnType<typeof potFromParam>>;
+
+type Loaded<T> = { ok: true; data: T } | { ok: false };
+
+/** Sections fail on their own, so a missing table cannot hide the charts. */
+async function load<T>(section: string, read: () => Promise<T>): Promise<Loaded<T>> {
+  try {
+    return { ok: true, data: await read() };
+  } catch (error) {
+    console.error(`[pots] ${section} read failed`, { code: safeErrorCode(error) });
+    return { ok: false };
+  }
+}
+
 export default async function PotPage({ params, searchParams }: PotPageProps) {
   await connection();
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const pot = potFromParam(id);
+  // Checked before anything streams, so an unknown pot still answers 404.
   if (!pot) notFound();
 
-  const range = parseRangeMinutes(query.minutes, 1440);
-  const snapshot = await getSnapshot(range, await resolveViewMode());
+  return (
+    <div>
+      <Link
+        href="/"
+        className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-ink"
+      >
+        <ArrowLeftIcon className="size-4" />
+        Panele dön
+      </Link>
+      <Suspense fallback={<PotSkeleton />}>
+        <PotContent
+          pot={pot}
+          range={parseRangeMinutes(query.minutes, 1440)}
+          weightPage={parsePageParam(query.tartim)}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
+function PotSkeleton() {
+  return (
+    <div role="status">
+      <span className="sr-only">Saksı bilgileri yükleniyor…</span>
+      <div aria-hidden="true" className="space-y-6 motion-safe:animate-pulse">
+        <div className="h-14 max-w-xs rounded-xl bg-subtle" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((item) => (
+            <div key={item} className="h-24 rounded-xl bg-subtle" />
+          ))}
+        </div>
+        <div className="h-72 rounded-xl bg-subtle" />
+        <div className="h-72 rounded-xl bg-subtle" />
+      </div>
+    </div>
+  );
+}
+
+async function PotContent({
+  pot,
+  range,
+  weightPage,
+}: {
+  pot: PotChannel;
+  range: RangeMinutes;
+  weightPage: number;
+}) {
+  const id = pot.index + 1;
+  const mode = await resolveViewMode();
+  const live = mode === "live";
+
+  const [snapshot, editor, profile, weights] = await Promise.all([
+    load("snapshot", () => getSnapshot(range, mode)),
+    live ? getEditorSession() : null,
+    live
+      ? load("profile", async () => getPot((await import("@/lib/db")).prisma, id))
+      : null,
+    live
+      ? load("weights", async () =>
+          getWeightPage((await import("@/lib/db")).prisma, id, weightPage),
+        )
+      : null,
+  ]);
+
+  const csrfToken = editor?.csrfToken ?? null;
+  // Demo view uses the generic name. A failed profile read shows the channel,
+  // because the real label is unknown then.
+  let title: string = pot.name;
+  if (profile) {
+    title = profile.ok
+      ? (profile.data.name ?? `${profile.data.number}. Saksı`)
+      : `Elektrot kanalı ${id}`;
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={title}
+        description={`Elektrot kanalı ${id} · bakır/çinko elektrot çifti, milivolt`}
+      >
+        <RangeTabs active={range} basePath={`/pots/${id}`} />
+      </PageHeader>
+
+      <div className="space-y-6">
+        {live ? null : (
+          <p className="rounded-xl border border-[#dbe6f5] bg-[#f4f8fe] px-4 py-3 text-sm text-[#1e3a8a]">
+            <span className="font-medium">Demo verisi.</span> Saksı profili, fotoğraf ve tartımlar
+            yalnızca canlı görünümde yer alır.
+          </p>
+        )}
+
+        {snapshot.ok ? (
+          <ElectrodeSection pot={pot} title={title} range={range} snapshot={snapshot.data} />
+        ) : (
+          <SectionError title="Elektrot ölçümleri" message="Ölçümler yüklenemedi." />
+        )}
+
+        {/* Current weight comes from the weigh-ins, so the profile needs both reads. */}
+        {profile && weights ? (
+          profile.ok && weights.ok ? (
+            <ProfileSection
+              pot={profile.data}
+              title={title}
+              latest={weights.data.latest}
+              csrfToken={csrfToken}
+            />
+          ) : (
+            <SectionError title="Saksı profili" message="Saksı profili yüklenemedi." />
+          )
+        ) : null}
+
+        {weights ? (
+          weights.ok ? (
+            <WeightsSection
+              potId={id}
+              weights={weights.data}
+              minutes={range}
+              csrfToken={csrfToken}
+            />
+          ) : (
+            <SectionError title="Tartımlar" message="Tartımlar yüklenemedi." />
+          )
+        ) : null}
+
+        <WateringsSection />
+      </div>
+    </>
+  );
+}
+
+function ElectrodeSection({
+  pot,
+  title,
+  range,
+  snapshot,
+}: {
+  pot: PotChannel;
+  title: string;
+  range: RangeMinutes;
+  snapshot: Snapshot;
+}) {
   const rangeLabel =
     RANGE_OPTIONS.find((option) => option.minutes === range)?.label ?? "24 saat";
-
   const latest = snapshot.latest;
   const current = latest?.electrodeMv[pot.index] ?? null;
   const values = snapshot.readings
@@ -70,7 +229,7 @@ export default async function PotPage({ params, searchParams }: PotPageProps) {
   const times = snapshot.readings.map((reading) => reading.recordedAt);
   const series = [
     {
-      label: pot.name,
+      label: title,
       color: pot.color,
       values: snapshot.readings.map(
         (reading) => reading.electrodeMv[pot.index] ?? Number.NaN,
@@ -78,104 +237,89 @@ export default async function PotPage({ params, searchParams }: PotPageProps) {
     },
   ];
 
-  return (
-    <div>
-      <Link
-        href="/"
-        className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-ink"
+  if (latest === null) {
+    return (
+      <EmptyState
+        title="Bu saksı için ölçüm yok"
+        description={`Son ${rangeLabel} içinde ${title} kaydı bulunamadı. Cihaz bağlanıp ölçüm gönderdiğinde grafik ve istatistikler burada görünür.`}
       >
-        <ArrowLeftIcon className="size-4" />
-        Panele dön
-      </Link>
-
-      <PageHeader
-        title={pot.name}
-        description="Bakır/çinko elektrot çifti · milivolt"
-      >
-        <RangeTabs active={range} basePath={`/pots/${pot.index + 1}`} />
-      </PageHeader>
-
-      {latest === null ? (
-        <EmptyState
-          title="Bu saksı için ölçüm yok"
-          description={`Son ${rangeLabel} içinde ${pot.name} kaydı bulunamadı. Cihaz bağlanıp ölçüm gönderdiğinde grafik ve istatistikler burada görünür.`}
+        <Link
+          href="/setup"
+          className="inline-flex items-center rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
         >
-          <Link
-            href="/setup"
-            className="inline-flex items-center rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
-          >
-            Kuruluma git
-          </Link>
-        </EmptyState>
-      ) : (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat
-              label="Güncel"
-              value={formatMv(current)}
-              unit="mV"
-              hint={`Son ölçüm: ${formatDateTime(latest.recordedAt)}`}
-            />
-            <Stat
-              label="Ortalama"
-              value={formatMv(average)}
-              unit="mV"
-              hint={`Son ${rangeLabel} · kova ortalaması`}
-            />
-            <Stat
-              label="En düşük"
-              value={formatMv(lowest)}
-              unit="mV"
-              hint={`Son ${rangeLabel} · kova ortalaması`}
-            />
-            <Stat
-              label="En yüksek"
-              value={formatMv(highest)}
-              unit="mV"
-              hint={`Son ${rangeLabel} · kova ortalaması`}
-            />
-          </div>
+          Kuruluma git
+        </Link>
+      </EmptyState>
+    );
+  }
 
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
-              <h2 className="text-sm font-semibold text-ink">Gerilim seyri</h2>
-              <p className="text-xs text-muted">
-                Son {rangeLabel} · mV
-              </p>
-            </div>
-            <div className="px-4 py-4 sm:px-5">
-              <MultiLineChart
-                times={times}
-                series={series}
-                ariaLabel={`${pot.name} elektrot gerilimi, son ${rangeLabel} (mV)`}
-                dayAxis={range >= 10080}
-              />
-            </div>
-          </Card>
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat
+          label="Güncel"
+          value={formatMv(current)}
+          unit="mV"
+          hint={`Son ölçüm: ${formatDateTime(latest.recordedAt)}`}
+        />
+        <Stat
+          label="Ortalama"
+          value={formatMv(average)}
+          unit="mV"
+          hint={`Son ${rangeLabel} · kova ortalaması`}
+        />
+        <Stat
+          label="En düşük"
+          value={formatMv(lowest)}
+          unit="mV"
+          hint={`Son ${rangeLabel} · kova ortalaması`}
+        />
+        <Stat
+          label="En yüksek"
+          value={formatMv(highest)}
+          unit="mV"
+          hint={`Son ${rangeLabel} · kova ortalaması`}
+        />
+      </div>
 
-          <section className="rounded-xl border border-line bg-subtle px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-ink">Beklenen bant</h2>
-              {current !== null ? (
-                <Pill tone={status === "ok" ? "ok" : "warn"}>
-                  {STATUS_LABELS[status]} · {pot.band[0]}–{pot.band[1]} mV
-                </Pill>
-              ) : (
-                <Pill tone="neutral">
-                  {pot.band[0]}–{pot.band[1]} mV
-                </Pill>
-              )}
-            </div>
-            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
-              {pot.name} için referans bant {pot.band[0]}–{pot.band[1]} mV.
-              Ölçüm bandın dışına çıkarsa bunu bir kontrol işareti olarak
-              değerlendirin: toprak kurumuş, elektrot teması gevşemiş veya
-              kablo/klips oksitlenmiş olabilir. Bantlar başlangıç değeridir; her
-              saksı için ayrı kalibrasyon gerekir.
-            </p>
-          </section>
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
+          <h2 className="text-sm font-semibold text-ink">Gerilim seyri</h2>
+          <p className="text-xs text-muted">
+            Son {rangeLabel} · mV
+          </p>
         </div>
-      )}
+        <div className="px-4 py-4 sm:px-5">
+          <MultiLineChart
+            times={times}
+            series={series}
+            ariaLabel={`${title} elektrot gerilimi, son ${rangeLabel} (mV)`}
+            dayAxis={range >= 10080}
+          />
+        </div>
+      </Card>
+
+      <section className="rounded-xl border border-line bg-subtle px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-ink">Beklenen bant</h2>
+          {current !== null ? (
+            <Pill tone={status === "ok" ? "ok" : "warn"}>
+              {STATUS_LABELS[status]} · {pot.band[0]}–{pot.band[1]} mV
+            </Pill>
+          ) : (
+            <Pill tone="neutral">
+              {pot.band[0]}–{pot.band[1]} mV
+            </Pill>
+          )}
+        </div>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
+          {title} için referans bant {pot.band[0]}–{pot.band[1]} mV.
+          Ölçüm bandın dışına çıkarsa bunu bir kontrol işareti olarak
+          değerlendirin: toprak kurumuş, elektrot teması gevşemiş veya
+          kablo/klips oksitlenmiş olabilir. Bantlar başlangıç değeridir; her
+          saksı için ayrı kalibrasyon gerekir.
+        </p>
+      </section>
     </div>
   );
 }
