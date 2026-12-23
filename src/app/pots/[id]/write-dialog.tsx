@@ -10,9 +10,11 @@ import {
   type FormEvent,
   type InputHTMLAttributes,
   type ReactNode,
+  type RefObject,
   type SyntheticEvent,
 } from "react";
 import { cn } from "@/lib/cn";
+import { WEIGHTS_HEADING_ID } from "./forms";
 
 export type FieldErrors = Record<string, string>;
 export type WriteResult =
@@ -91,7 +93,7 @@ export type Recovery = {
 
 /**
  * Modal form for one write. The native dialog gives the top layer, the focus
- * trap, an inert page and focus return; mount it only while it is open.
+ * trap and an inert page; mount it only while it is open.
  * Failures never refresh the page: that could unmount the dialog and its draft.
  */
 export function WriteDialog({
@@ -102,8 +104,9 @@ export function WriteDialog({
   danger = false,
   send,
   recovery = null,
-  onSaved,
-  onReload,
+  openerRef,
+  leavesOnSave = false,
+  leavesOnReload = false,
   onClose,
   children,
 }: {
@@ -115,8 +118,11 @@ export function WriteDialog({
   /** Null keeps the dialog open; the caller explains why through `recovery`. */
   send: (form: FormData) => Promise<WriteResult | null>;
   recovery?: Recovery | null;
-  onSaved?: () => void;
-  onReload?: () => void;
+  /** Gets the focus back. Safari does not focus clicked buttons, so it is passed in. */
+  openerRef: RefObject<HTMLElement | null>;
+  /** The refresh will remove the opener, so the weights heading gets the focus. */
+  leavesOnSave?: boolean;
+  leavesOnReload?: boolean;
   onClose: () => void;
   children: (errors: FieldErrors) => ReactNode;
 }) {
@@ -125,6 +131,7 @@ export function WriteDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const sendingRef = useRef(false);
+  const openerLeavesRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Extract<WriteResult, { ok: false }> | null>(null);
   const [attempts, setAttempts] = useState(0);
@@ -136,6 +143,7 @@ export function WriteDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    const opener = openerRef.current;
     const root = document.documentElement;
     const { overflow, paddingRight } = root.style;
     const scrollbar = window.innerWidth - root.clientWidth;
@@ -147,8 +155,16 @@ export function WriteDialog({
       root.style.overflow = overflow;
       root.style.paddingRight = paddingRight;
       dialog.close();
+      // After the commit: only then is it known whether the opener went too.
+      queueMicrotask(() => {
+        const target =
+          opener?.isConnected && !openerLeavesRef.current
+            ? opener
+            : document.getElementById(WEIGHTS_HEADING_ID);
+        target?.focus();
+      });
     };
-  }, []);
+  }, [openerRef]);
 
   // Disabling the controls dropped the focus; put it where the user goes next.
   useEffect(() => {
@@ -174,9 +190,9 @@ export function WriteDialog({
     sendingRef.current = false;
     setPending(false);
     if (result?.ok) {
+      openerLeavesRef.current = leavesOnSave;
       router.refresh();
       onClose();
-      onSaved?.();
       return;
     }
     setFailure(result);
@@ -189,9 +205,9 @@ export function WriteDialog({
   };
 
   const reload = () => {
+    openerLeavesRef.current = leavesOnReload;
     router.refresh();
     onClose();
-    onReload?.();
   };
 
   const handleCancel = (event: SyntheticEvent<HTMLDialogElement>) => {

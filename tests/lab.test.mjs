@@ -208,10 +208,73 @@ test("labels use the editable pot number while keys stay fixed ids", () => {
 
 test("only network errors and server failures leave a save unknown", () => {
   const outcome = (status, code = "x") => lab.failureOutcome({ status, code });
-  for (const status of [0, 500, 502, 503, 504]) assert.equal(outcome(status), "unknown");
+  for (const status of [0, 408, 500, 502, 503, 504]) assert.equal(outcome(status), "unknown");
   for (const status of [400, 409, 413, 415, 422]) assert.equal(outcome(status), "rejected");
   for (const status of [401, 403, 429]) assert.equal(outcome(status), "blocked");
   assert.equal(outcome(503, "editor_unavailable"), "blocked");
+});
+
+/** A create as the form builds it. */
+function createRequest(state, file = null) {
+  const fields = lab.labFormFields(state);
+  return (requestId) => ({
+    id: requestId,
+    metadata: JSON.stringify({ ...fields, id: requestId }),
+    file,
+    state,
+    parameters: fields.parameters,
+  });
+}
+
+function settle(held, request, status, editing = false) {
+  const outcome = status < 300 && status > 0 ? "saved" : lab.failureOutcome({ status, code: "x" });
+  return lab.settleLabCreate(held, request, { editing, outcome });
+}
+
+test("a lost create is resent unchanged after closing and reopening the form", () => {
+  const file = new File(["%PDF-"], "rapor.pdf");
+  const sent = createRequest(filled({ ph: { value: "7,2" } }), file)(id("1"));
+  for (const status of [0, 408, 503]) assert.equal(settle(null, sent, status), sent);
+  assert.equal(lab.describeLabRequest(sent), "Toprak Lab, 4 Mart 2026");
+
+  // The reopened form starts from the held state and file, with a fresh id at hand.
+  const reopened = lab.planLabCreate(sent, id("2"), createRequest(sent.state, sent.file));
+  assert.equal(reopened.action, "send");
+  assert.equal(reopened.request, sent);
+
+  // Any difference, a missing PDF included, needs the user's decision.
+  const changed = { ...sent.state, laboratoryName: "Başka Lab" };
+  assert.equal(lab.planLabCreate(sent, id("2"), createRequest(changed, file)).action, "ask");
+  assert.equal(lab.planLabCreate(sent, id("2"), createRequest(sent.state)).action, "ask");
+});
+
+test("only a definitive answer resolves a lost create", () => {
+  const sent = createRequest(filled({ ph: { value: "7,2" } }))(id("1"));
+  for (const status of [200, 201, 400, 409, 413, 415, 422]) {
+    assert.equal(settle(sent, sent, status), null, String(status));
+  }
+  for (const status of [0, 401, 403, 408, 429, 500]) {
+    assert.equal(settle(sent, sent, status), sent, String(status));
+  }
+});
+
+test("a chosen new record replaces the lost create and gets its own id", () => {
+  const draft = createRequest(filled({ ph: { value: "7,2" } }));
+  const plan = lab.planLabCreate(null, id("2"), draft);
+  assert.equal(plan.action, "send");
+  assert.equal(plan.request.id, id("2"));
+  assert.equal(settle(null, plan.request, 201), null);
+  assert.equal(settle(null, plan.request, 401), null);
+  assert.equal(settle(null, plan.request, 0), plan.request);
+});
+
+test("saving another record leaves the lost create alone", () => {
+  const draft = createRequest(filled({ ph: { value: "7,2" } }));
+  const sent = draft(id("1"));
+  for (const status of [0, 200, 404, 408, 409, 422, 500]) {
+    assert.equal(settle(sent, draft(id("3")), status, true), sent, String(status));
+    assert.equal(settle(null, draft(id("3")), status, true), null, String(status));
+  }
 });
 
 test("editing round-trips stored values, units and custom keys", () => {

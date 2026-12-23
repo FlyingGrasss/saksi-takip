@@ -33,6 +33,7 @@ const weights = await import("../src/lib/experiment/weights.ts");
 const { potUpdateSchema, weightCreateSchema } = await import("../src/lib/experiment/contracts.ts");
 const forms = await import("../src/app/pots/[id]/forms.ts");
 const photos = await import("../src/app/pots/[id]/photo.ts");
+const { readImageSize } = await import("../src/app/pots/[id]/image-size.ts");
 
 const decimal = (value) => ({
   toFixed: () => value,
@@ -318,6 +319,114 @@ test("photo preparation encodes, falls back and releases the bitmap", async (t) 
 
   const heic = await photos.preparePhoto(photo(1_000, "image/heic"));
   assert.match(heic.message, /JPEG, PNG veya WebP/);
+});
+
+const ascii = (text) => [...text].map((char) => char.charCodeAt(0));
+const be16 = (n) => [n >> 8, n & 255];
+const be32 = (n) => [...be16(n >>> 16), ...be16(n & 0xffff)];
+const le24 = (n) => [n & 255, (n >> 8) & 255, n >> 16];
+const segment = (marker, data) => [0xff, marker, ...be16(data.length + 2), ...data];
+const frame = (marker, width, height) =>
+  segment(marker, [8, ...be16(height), ...be16(width), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+/** EXIF block holding a small thumbnail with its own frame header. */
+const exif = (padding = 0) =>
+  segment(0xe1, [
+    ...ascii("Exif"), 0, 0, 0xff, 0xd8, ...frame(0xc0, 160, 120), ...Array(padding).fill(0),
+  ]);
+const jpegBytes = (...parts) => [0xff, 0xd8, ...parts.flat()];
+const pngBytes = (width, height) => [
+  0x89, ...ascii("PNG"), 13, 10, 26, 10, ...be32(13), ...ascii("IHDR"),
+  ...be32(width), ...be32(height), 8, 6, 0, 0, 0,
+];
+const webpBytes = (chunk, data) => [
+  ...ascii("RIFF"), 0, 0, 0, 0, ...ascii("WEBP"), ...ascii(chunk), data.length, 0, 0, 0, ...data,
+];
+const headers = {
+  exifJpeg: jpegBytes(exif(), segment(0xc4, [0, 1, 2, 3, 4, 5, 6]), frame(0xc0, 4032, 3024)),
+  progressiveJpeg: jpegBytes(segment(0xe0, ascii("JFIF")), [0xff], frame(0xc2, 4032, 3024)),
+  png: pngBytes(4032, 3024),
+  // The 0x4000 bits are display scale, not size.
+  lossyWebp: webpBytes("VP8 ", [0, 0, 0, 0x9d, 1, 0x2a, 0xc0, 0x4f, 0xd0, 0x4b]),
+  losslessWebp: webpBytes("VP8L", [0x2f, ...be32(4031 + 3023 * 0x4000).reverse()]),
+  extendedWebp: webpBytes("VP8X", [0, 0, 0, 0, ...le24(4031), ...le24(3023)]),
+};
+
+test("image size is read from JPEG, PNG and WebP headers", () => {
+  for (const [name, bytes] of Object.entries(headers)) {
+    assert.deepEqual(readImageSize(Uint8Array.from(bytes)), { width: 4032, height: 3024 }, name);
+  }
+  const wide = webpBytes("VP8X", [0, 0, 0, 0, ...le24(69_999), ...le24(0)]);
+  assert.deepEqual(readImageSize(Uint8Array.from(wide)), { width: 70_000, height: 1 });
+
+  // A view into a larger buffer must not read from the start of that buffer.
+  const padded = Uint8Array.from([1, 2, 3, ...headers.png]);
+  assert.deepEqual(readImageSize(padded.subarray(3)), { width: 4032, height: 3024 });
+});
+
+test("truncated, damaged and unknown headers give no size", () => {
+  const sizeEnd = { exifJpeg: -10, progressiveJpeg: -10, png: 24, lossyWebp: 30, losslessWebp: 25, extendedWebp: 30 };
+  for (const [name, bytes] of Object.entries(headers)) {
+    const end = sizeEnd[name] < 0 ? bytes.length + sizeEnd[name] : sizeEnd[name];
+    assert.notEqual(readImageSize(Uint8Array.from(bytes.slice(0, end))), null, name);
+    for (let length = 0; length < end; length += 1) {
+      assert.equal(readImageSize(Uint8Array.from(bytes.slice(0, length))), null, `${name} ${length}`);
+    }
+  }
+  const garbage = [
+    Array(64).fill(0),
+    Array(64).fill(0xff),
+    ascii("not an image, only some text that is long enough"),
+    jpegBytes([0xff, 0xe1, 0, 0], frame(0xc0, 10, 10)),
+    jpegBytes(segment(0xda, [1, 2, 3]), frame(0xc0, 10, 10)),
+    jpegBytes([0x12, 0x34], frame(0xc0, 10, 10)),
+    jpegBytes(frame(0xc0, 10, 0)),
+    pngBytes(0, 10),
+    webpBytes("ALPH", Array(20).fill(1)),
+    webpBytes("VP8 ", Array(20).fill(1)),
+    webpBytes("VP8L", Array(20).fill(1)),
+  ];
+  garbage.forEach((bytes, index) => {
+    assert.equal(readImageSize(Uint8Array.from(bytes)), null, `garbage ${index}`);
+  });
+});
+
+test("oversized photos are refused before they are decoded", async (t) => {
+  let decoded = 0;
+  globalThis.createImageBitmap = async () => {
+    decoded += 1;
+    return { width: 1000, height: 1000, close() {} };
+  };
+  t.after(() => delete globalThis.createImageBitmap);
+  const prepare = (bytes, size = bytes.length) => {
+    const file = new File([Uint8Array.from(bytes)], "a", { type: "image/jpeg" });
+    Object.defineProperty(file, "size", { value: size });
+    return photos.preparePhoto(file);
+  };
+
+  const refused = async (promise, message) => {
+    const result = await promise;
+    assert.equal(result.ok, false);
+    assert.match(result.message, message);
+  };
+  await refused(prepare([0], 30_000_001), /En fazla 30 MB/);
+  await refused(prepare(pngBytes(10_000, 6_001)), /En fazla 60 megapiksel/);
+  // Several full metadata blocks before the size.
+  const metadata = Array.from({ length: 8 }, () => exif(65_000)).flat();
+  await refused(prepare(jpegBytes(metadata, frame(0xc0, 12_000, 9_000))), /60 megapiksel/);
+  assert.equal(decoded, 0);
+
+  const accepted = [
+    pngBytes(10_000, 6_000),
+    jpegBytes(exif(), frame(0xc0, 4032, 3024)),
+    jpegBytes(exif(), frame(0xc0, 8160, 6144)),
+    // Unknown header: left to the decoder.
+    [1, 2, 3],
+  ];
+  for (const bytes of accepted) assert.equal((await prepare(bytes)).ok, true);
+  assert.equal(decoded, accepted.length);
+  // Exactly at the byte limit it is decoded; without a canvas it then cannot shrink.
+  await refused(prepare([0], 30_000_000), /küçültülemedi/);
+  assert.equal(decoded, accepted.length + 1);
 });
 
 test("error codes never carry message text", () => {

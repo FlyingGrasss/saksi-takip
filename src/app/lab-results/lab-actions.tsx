@@ -10,7 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import type { LabResultDto } from "@/lib/experiment/contracts";
-import { formatLabDate, sampleOf, type SampleLabels } from "@/lib/experiment/lab";
+import {
+  describeLabRequest,
+  formatLabDate,
+  sampleOf,
+  type LabSaveRequest,
+  type SampleLabels,
+} from "@/lib/experiment/lab";
 import { ConfirmDialog } from "./confirm-dialog";
 import { LabForm } from "./lab-form";
 import { sendLabRequest } from "./send";
@@ -46,6 +52,9 @@ export function LabWorkspace({
   children: ReactNode;
 }) {
   const [form, setForm] = useState<{ key: number; result: LabResultDto | null } | null>(null);
+  // A create whose answer was lost. It outlives the form, so closing and
+  // reopening cannot turn the same result into a second record.
+  const [unresolved, setUnresolved] = useState<LabSaveRequest | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const returnFocusTo = useRef<string | null>(null);
@@ -92,19 +101,28 @@ export function LabWorkspace({
             result={form.result}
             csrfToken={csrfToken ?? ""}
             labels={labels}
+            unresolved={form.result ? null : unresolved}
+            onUnresolved={setUnresolved}
             onReload={open}
             onClose={close}
           />
         </div>
       ) : csrfToken ? (
-        <button
-          id={NEW_BUTTON_ID}
-          type="button"
-          onClick={() => open(null)}
-          className={`${primaryButton} mb-6`}
-        >
-          Yeni sonuç ekle
-        </button>
+        <div className="mb-6">
+          {unresolved ? (
+            <p className="mb-2 text-sm text-[#854d0e] [overflow-wrap:anywhere]">
+              Önceki kayıt ulaşmış olabilir: {describeLabRequest(unresolved)}
+            </p>
+          ) : null}
+          <button
+            id={NEW_BUTTON_ID}
+            type="button"
+            onClick={() => open(null)}
+            className={primaryButton}
+          >
+            {unresolved ? "Önceki kaydı kontrol et" : "Yeni sonuç ekle"}
+          </button>
+        </div>
       ) : null}
       <h2 id={HEADING_ID} tabIndex={-1} className="mb-3 text-sm font-semibold text-ink">
         Sonuçlar

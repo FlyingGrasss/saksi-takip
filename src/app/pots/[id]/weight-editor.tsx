@@ -1,11 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import type { WeightCreatePayload, WeightEntryDto } from "@/lib/experiment/contracts";
 import { cn } from "@/lib/cn";
 import {
-  WEIGHTS_HEADING_ID,
   describeWeightPayload,
   isAmbiguousStatus,
   planWeightCreate,
@@ -25,12 +24,10 @@ import {
   type WriteResult,
 } from "./write-dialog";
 
-/** For when the button that opened a dialog may disappear with its row. */
-const focusHeading = () => document.getElementById(WEIGHTS_HEADING_ID)?.focus();
-
 export function AddWeightButton({ potId, csrfToken }: { potId: number; csrfToken: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
   // A create whose outcome is unknown. It outlives the dialog, so closing and
   // reopening cannot turn the same weigh-in into a second entry.
   const [unconfirmed, setUnconfirmed] = useState<WeightCreatePayload | null>(null);
@@ -47,7 +44,12 @@ export function AddWeightButton({ potId, csrfToken }: { potId: number; csrfToken
       {unconfirmed && !open ? (
         <p className="text-sm text-[#a16207]">Son tartımın kaydedildiği doğrulanamadı.</p>
       ) : null}
-      <button type="button" onClick={() => setOpen(true)} className={secondaryButtonClass}>
+      <button
+        ref={openerRef}
+        type="button"
+        onClick={() => setOpen(true)}
+        className={secondaryButtonClass}
+      >
         {unconfirmed ? "Tartımı kontrol et" : "Tartım ekle"}
       </button>
       {open ? (
@@ -59,6 +61,7 @@ export function AddWeightButton({ potId, csrfToken }: { potId: number; csrfToken
           onSavedWhileOpen={() => {
             listIsStaleRef.current = true;
           }}
+          openerRef={openerRef}
           onClose={close}
         />
       ) : null}
@@ -72,6 +75,7 @@ function CreateWeightDialog({
   unconfirmed,
   onUnconfirmed,
   onSavedWhileOpen,
+  openerRef,
   onClose,
 }: {
   potId: number;
@@ -80,6 +84,7 @@ function CreateWeightDialog({
   onUnconfirmed: (payload: WeightCreatePayload | null) => void;
   /** The list has a new entry but the dialog stays open with a draft. */
   onSavedWhileOpen: () => void;
+  openerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const [values] = useState(() =>
@@ -168,6 +173,7 @@ function CreateWeightDialog({
       submitLabel="Kaydet"
       send={send}
       recovery={recovery}
+      openerRef={openerRef}
       onClose={onClose}
     >
       {(errors) => <WeightFields values={values} errors={errors} />}
@@ -186,11 +192,14 @@ export function WeightActions({
   csrfToken: string;
 }) {
   const [open, setOpen] = useState<"edit" | "delete" | null>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
   const close = () => setOpen(null);
 
   return (
     <div className="flex gap-2">
       <button
+        ref={editRef}
         type="button"
         onClick={() => setOpen("edit")}
         aria-label={`Düzelt: ${summary}`}
@@ -199,6 +208,7 @@ export function WeightActions({
         Düzelt
       </button>
       <button
+        ref={deleteRef}
         type="button"
         onClick={() => setOpen("delete")}
         aria-label={`Sil: ${summary}`}
@@ -207,13 +217,19 @@ export function WeightActions({
         Sil
       </button>
       {open === "edit" ? (
-        <EditWeightDialog entry={entry} csrfToken={csrfToken} onClose={close} />
+        <EditWeightDialog
+          entry={entry}
+          csrfToken={csrfToken}
+          openerRef={editRef}
+          onClose={close}
+        />
       ) : null}
       {open === "delete" ? (
         <DeleteWeightDialog
           entry={entry}
           summary={summary}
           csrfToken={csrfToken}
+          openerRef={deleteRef}
           onClose={close}
         />
       ) : null}
@@ -224,10 +240,12 @@ export function WeightActions({
 function EditWeightDialog({
   entry,
   csrfToken,
+  openerRef,
   onClose,
 }: {
   entry: WeightEntryDto;
   csrfToken: string;
+  openerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   // Fixed while open: a correction keeps the version its values came from.
@@ -244,7 +262,8 @@ function EditWeightDialog({
           ...weightFormToPayload(form, original.potId, original),
         })
       }
-      onReload={focusHeading}
+      openerRef={openerRef}
+      leavesOnReload
       onClose={onClose}
     >
       {(errors) => <WeightFields values={opened.values} errors={errors} />}
@@ -308,11 +327,13 @@ function DeleteWeightDialog({
   entry,
   summary,
   csrfToken,
+  openerRef,
   onClose,
 }: {
   entry: WeightEntryDto;
   summary: string;
   csrfToken: string;
+  openerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const [target] = useState({ entry, summary });
@@ -333,8 +354,9 @@ function DeleteWeightDialog({
           { expectedVersion: target.entry.version },
         )
       }
-      onSaved={focusHeading}
-      onReload={focusHeading}
+      openerRef={openerRef}
+      leavesOnSave
+      leavesOnReload
       onClose={onClose}
     >
       {() => (

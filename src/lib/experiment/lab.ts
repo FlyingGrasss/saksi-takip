@@ -332,8 +332,51 @@ export function failureOutcome(failure: {
   code: string;
 }): "unknown" | "rejected" | "blocked" {
   if (failure.code === "editor_unavailable") return "blocked";
-  if (failure.status === 0 || failure.status >= 500) return "unknown";
+  if (failure.status === 0 || failure.status === 408 || failure.status >= 500) return "unknown";
   return [400, 409, 413, 415, 422].includes(failure.status) ? "rejected" : "blocked";
+}
+
+/** One save exactly as it was sent, so it can be repeated or shown again. */
+export type LabSaveRequest = {
+  id: string;
+  metadata: string;
+  file: File | null;
+  state: LabFormState;
+  parameters: LabFields["parameters"];
+};
+
+export function sameLabRequest(a: LabSaveRequest, b: LabSaveRequest): boolean {
+  return a.file === b.file && a.metadata === b.metadata;
+}
+
+/**
+ * What saving a new record does while an earlier create may be stored.
+ * `draft` builds the form's current content under the given operation id.
+ */
+export function planLabCreate(
+  unresolved: LabSaveRequest | null,
+  operationId: string,
+  draft: (id: string) => LabSaveRequest,
+): { action: "send"; request: LabSaveRequest } | { action: "ask" } {
+  if (!unresolved) return { action: "send", request: draft(operationId) };
+  return sameLabRequest(unresolved, draft(unresolved.id))
+    ? { action: "send", request: unresolved }
+    : { action: "ask" };
+}
+
+/** The create that is still unresolved after `request` got its answer. */
+export function settleLabCreate(
+  unresolved: LabSaveRequest | null,
+  request: LabSaveRequest,
+  answer: { editing: boolean; outcome: "saved" | ReturnType<typeof failureOutcome> },
+): LabSaveRequest | null {
+  // Saving another record says nothing about the lost create.
+  if (answer.editing || answer.outcome === "blocked") return unresolved;
+  return answer.outcome === "unknown" ? request : null;
+}
+
+export function describeLabRequest({ state }: LabSaveRequest): string {
+  return `${state.laboratoryName.trim()}, ${formatLabDate(state.analysisDate)}`;
 }
 
 type Issue = { path: PropertyKey[]; message: string };

@@ -8,7 +8,9 @@ import {
   useState,
   useTransition,
   type ComponentProps,
+  type Dispatch,
   type FormEvent,
+  type SetStateAction,
 } from "react";
 import { cn } from "@/lib/cn";
 import { MAX_FILE_BYTES } from "@/lib/experiment/body";
@@ -24,17 +26,21 @@ import {
 } from "@/lib/experiment/contracts";
 import {
   LAB_SAMPLES,
+  describeLabRequest,
   failureOutcome,
   labFormFields,
   labFormState,
   newCustomParameter,
   parseSample,
+  planLabCreate,
+  sameLabRequest,
+  settleLabCreate,
   toFormErrors,
   validateLabForm,
-  type LabFields,
   type LabFormErrors,
   type LabFormParameter,
   type LabFormState,
+  type LabSaveRequest,
   type SampleLabels,
 } from "@/lib/experiment/lab";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -164,13 +170,6 @@ function ParameterFields({
 /** The stored record a save changes. `asset` is null when only its existence is known. */
 type Target = { id: string; version: number; hasAsset: boolean; asset: AssetDto | null };
 
-type SaveRequest = {
-  id: string;
-  metadata: string;
-  file: File | null;
-  parameters: LabFields["parameters"];
-};
-
 const UNKNOWN_CREATE =
   "Yanıt alınamadı. Kayıt ulaşmış olabilir. Değiştirmeden Kaydet'e yeniden basarsanız ikinci bir kayıt oluşmaz.";
 const UNKNOWN_EDIT = "Yanıt alınamadı. Değişiklik ulaşmış olabilir. Kaydet'e yeniden basın.";
@@ -187,12 +186,17 @@ export function LabForm({
   result,
   csrfToken,
   labels,
+  unresolved,
+  onUnresolved,
   onReload,
   onClose,
 }: {
   result: LabResultDto | null;
   csrfToken: string;
   labels: SampleLabels;
+  /** A create whose answer was lost: it may or may not be stored. Null for edits. */
+  unresolved: LabSaveRequest | null;
+  onUnresolved: Dispatch<SetStateAction<LabSaveRequest | null>>;
   /** Replaces this form with one for the given record. */
   onReload: (result: LabResultDto) => void;
   onClose: (savedId: string | null) => void;
@@ -205,9 +209,15 @@ export function LabForm({
   const submitRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
+  const resendRef = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
 
-  const [operationId, setOperationId] = useState(() => crypto.randomUUID());
+  /** The lost create this form was reopened with. */
+  const [reopened] = useState(unresolved);
+  // The same id even after a definitive answer: it may already be stored.
+  const [operationId, setOperationId] = useState<string>(
+    () => reopened?.id ?? crypto.randomUUID(),
+  );
   const [target, setTarget] = useState<Target | null>(
     result && {
       id: result.id,
@@ -216,15 +226,13 @@ export function LabForm({
       asset: result.asset,
     },
   );
-  /** A create whose answer was lost: it may or may not be stored. */
-  const [unknownCreate, setUnknownCreate] = useState<SaveRequest | null>(null);
   const [unknownEdit, setUnknownEdit] = useState(false);
 
-  const [initial] = useState(() => labFormState(result));
+  const [initial] = useState(() => reopened?.state ?? labFormState(result));
   const [state, setState] = useState<LabFormState>(initial);
   const [commonMethod, setCommonMethod] = useState("");
   const [textKeyboard, setTextKeyboard] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(reopened?.file ?? null);
   const [removeAsset, setRemoveAsset] = useState(false);
 
   const [errors, setErrors] = useState<LabFormErrors>({});
@@ -240,10 +248,11 @@ export function LabForm({
   const pending = sending || refreshing;
   const asset = target?.asset ?? null;
   const hasAsset = target?.hasAsset ?? false;
-  const dirty = state !== initial || file !== null || removeAsset;
+  const dirty = reopened !== null || state !== initial || file !== null || removeAsset;
 
   useEffect(() => {
-    formRef.current?.querySelector<HTMLElement>("[data-first-field]")?.focus();
+    const first = formRef.current?.querySelector<HTMLElement>("[data-first-field]");
+    (resendRef.current ?? first)?.focus();
   }, []);
 
   // Runs once the controls are enabled again, since disabling drops the focus.
@@ -279,7 +288,7 @@ export function LabForm({
     fileRef.current?.focus();
   };
 
-  const buildRequest = (createId = operationId): SaveRequest => {
+  const buildRequest = (createId = operationId): LabSaveRequest => {
     const fields = labFormFields(state);
     const metadata = target
       ? { ...fields, expectedVersion: target.version, removeAsset: removeAsset && !file }
@@ -288,18 +297,16 @@ export function LabForm({
       id: target?.id ?? createId,
       metadata: JSON.stringify(metadata),
       file,
+      state,
       parameters: fields.parameters,
     };
   };
-
-  const differsFrom = (request: SaveRequest) =>
-    request.file !== file || request.metadata !== buildRequest(request.id).metadata;
 
   /**
    * The lost create is stored after all, but the form has moved on since. The
    * rest of the draft becomes an edit of that record instead of a second one.
    */
-  const continueAsEdit = (saved: SaveRequest) => {
+  const continueAsEdit = (saved: LabSaveRequest) => {
     // Version 1 is what was sent; if someone changed it since, saving conflicts.
     setTarget({ id: saved.id, version: 1, hasAsset: saved.file !== null, asset: null });
     if (saved.file && file === saved.file) {
@@ -314,7 +321,7 @@ export function LabForm({
     setListStale(true);
   };
 
-  const send = async (request: SaveRequest) => {
+  const send = async (request: LabSaveRequest) => {
     if (busy.current) return;
     busy.current = true;
     setDialog(null);
@@ -323,7 +330,8 @@ export function LabForm({
     setNotice(null);
     setRecovery(null);
 
-    const draftDiffers = differsFrom(request);
+    const editing = target !== null;
+    const draftDiffers = !sameLabRequest(request, buildRequest(request.id));
     const body = new FormData();
     body.set("metadata", request.metadata);
     if (request.file) body.set("file", request.file);
@@ -336,8 +344,10 @@ export function LabForm({
     busy.current = false;
     setSending(false);
 
+    const outcome = response.ok ? "saved" : failureOutcome(response);
+    onUnresolved((current) => settleLabCreate(current, request, { editing, outcome }));
+
     if (response.ok) {
-      setUnknownCreate(null);
       if (!target && draftDiffers) {
         continueAsEdit(request);
         return;
@@ -349,7 +359,6 @@ export function LabForm({
       return;
     }
 
-    const outcome = failureOutcome(response);
     const next = toFormErrors(response.fields, request.parameters);
     if (Object.keys(next).length === 0) next.form = response.message;
 
@@ -357,9 +366,6 @@ export function LabForm({
       setListStale(true);
       next.form = target ? UNKNOWN_EDIT : UNKNOWN_CREATE;
       if (target) setUnknownEdit(true);
-      else setUnknownCreate(request);
-    } else if (outcome === "rejected" && !target) {
-      setUnknownCreate(null);
     }
 
     // No refresh on a conflict: the user decides when the draft may go.
@@ -384,27 +390,30 @@ export function LabForm({
     setErrors(next);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (pending) return;
-
+  /** Shows what is wrong with the draft; true when it can be sent. */
+  const validate = () => {
     const { errors: found } = validateLabForm(state, file !== null || (hasAsset && !removeAsset));
     if (file && file.size > MAX_FILE_BYTES) found.file = "Dosya en fazla 4 MB olabilir.";
-    if (Object.keys(found).length > 0) {
-      setErrors(found);
-      return;
-    }
-    if (unknownCreate && differsFrom(unknownCreate)) {
-      setDialog("resend");
-      return;
-    }
-    void send(unknownCreate ?? buildRequest());
+    if (Object.keys(found).length === 0) return true;
+    setErrors(found);
+    return false;
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending || !validate()) return;
+
+    const plan = planLabCreate(unresolved, operationId, buildRequest);
+    if (plan.action === "ask") setDialog("resend");
+    else void send(plan.request);
   };
 
   const sendAsNew = () => {
+    setDialog(null);
+    if (pending || !validate()) return;
     const nextId = crypto.randomUUID();
     setOperationId(nextId);
-    setUnknownCreate(null);
+    onUnresolved(null);
     void send(buildRequest(nextId));
   };
 
@@ -414,7 +423,7 @@ export function LabForm({
   };
 
   const requestClose = () => {
-    if (unknownCreate) setDialog("close");
+    if (unresolved) setDialog("close");
     else if (dirty) setDialog("discard");
     else close();
   };
@@ -454,6 +463,44 @@ export function LabForm({
       <h2 id={`${id}-title`} className="text-base font-semibold text-ink">
         {target ? "Sonucu düzenle" : "Yeni laboratuvar sonucu"}
       </h2>
+
+      {reopened && unresolved ? (
+        <section
+          aria-labelledby={`${id}-unresolved`}
+          className="mt-4 rounded-lg border border-[#f0dfb9] bg-[#fdf8ec] px-3 py-3 text-sm text-[#854d0e]"
+        >
+          <h3 id={`${id}-unresolved`} className="font-semibold">
+            Önceki kayıt ulaşmış olabilir
+          </h3>
+          <p id={`${id}-unresolved-text`} className="mt-1 [overflow-wrap:anywhere]">
+            {describeLabRequest(unresolved)}
+            {unresolved.file ? ` (PDF: ${unresolved.file.name})` : ""}. Önce onu yeniden gönderin;
+            ikinci bir kayıt oluşmaz. Formu yeni kayıt olarak gönderirseniz aynı sonuç iki kez
+            görünebilir.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              ref={resendRef}
+              type="button"
+              disabled={pending}
+              onClick={() => void send(unresolved)}
+              aria-describedby={`${id}-unresolved ${id}-unresolved-text`}
+              className={primaryButton}
+            >
+              Önceki kaydı yeniden gönder
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={sendAsNew}
+              aria-describedby={`${id}-unresolved-text`}
+              className={secondaryButton}
+            >
+              Yeni kayıt olarak gönder
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {/* Disabled as a whole: nothing typed during a save can be lost. */}
       <fieldset disabled={pending} className="min-w-0">
@@ -554,6 +601,12 @@ export function LabForm({
             className="mt-1 block w-full min-w-0 text-base text-ink file:mr-3 file:min-h-10 file:rounded-lg file:border file:border-solid file:border-line file:bg-surface file:px-3 file:text-sm file:font-medium"
           />
           <FieldError id={`${id}-file-error`} message={errors.file} />
+          {file && file === reopened?.file ? (
+            // The browser's file field cannot be refilled, so it looks empty.
+            <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
+              Önceki gönderimdeki PDF seçili: {file.name}
+            </p>
+          ) : null}
           {file ? (
             <button
               type="button"
@@ -743,13 +796,13 @@ export function LabForm({
           onConfirm={() => void reload()}
         />
       ) : null}
-      {unknownCreate && (dialog === "resend" || dialog === "close") ? (
+      {unresolved && (dialog === "resend" || dialog === "close") ? (
         <ConfirmDialog
           title="Önceki kayıt ulaşmış olabilir"
           description={
             dialog === "resend"
               ? "Önce ilk gönderdiğiniz hâli yeniden gönderin; ikinci bir kayıt oluşmaz. Sonraki değişiklikleriniz formda kalır. Yeni kayıt olarak gönderirseniz aynı sonuç iki kez görünebilir."
-              : "İlk gönderdiğiniz hâlin kaydedildiğinden emin olmak için yeniden gönderin; ikinci bir kayıt oluşmaz."
+              : "Emin olmak için ilk gönderdiğiniz hâli yeniden gönderin; ikinci bir kayıt oluşmaz. Kapatırsanız bu hâl, sayfadan ayrılana veya sayfayı yenileyene kadar saklanır ve formu açınca yeniden gönderebilirsiniz. Sonradan yaptığınız değişiklikler saklanmaz."
           }
           confirmLabel="İlk hâlini yeniden gönder"
           cancelLabel="Forma dön"
@@ -761,7 +814,7 @@ export function LabForm({
           }
           openerRef={dialog === "resend" ? submitRef : cancelRef}
           onCancel={() => setDialog(null)}
-          onConfirm={() => void send(unknownCreate)}
+          onConfirm={() => void send(unresolved)}
         />
       ) : null}
     </form>

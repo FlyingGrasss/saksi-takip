@@ -1,6 +1,13 @@
 // Browser only: makes a chosen photo small enough to upload. The server still
 // checks, re-encodes and strips every file it receives.
 
+import { readImageSize } from "./image-size";
+
+// Decoding needs about 4 bytes per pixel, so a huge photo can crash a phone's tab.
+const MAX_SOURCE_BYTES = 30_000_000;
+const MAX_SOURCE_PIXELS = 60_000_000;
+// EXIF, colour profile and maker data come before the size, up to 64 KB each.
+const HEADER_BYTES = 1_000_000;
 const MAX_UPLOAD_BYTES = 4_000_000;
 const SHRINK_ABOVE_BYTES = 3_500_000;
 const MAX_SIDE_PX = 2_000;
@@ -61,8 +68,20 @@ async function drawJpeg(
 }
 
 export async function preparePhoto(file: File): Promise<PhotoResult> {
+  if (file.size > MAX_SOURCE_BYTES) {
+    return { ok: false, message: "Fotoğraf çok büyük. En fazla 30 MB boyutunda bir fotoğraf seçin." };
+  }
+
   let bitmap: ImageBitmap;
   try {
+    const header = await file.slice(0, HEADER_BYTES).arrayBuffer();
+    const size = readImageSize(new Uint8Array(header));
+    if (size && size.width * size.height > MAX_SOURCE_PIXELS) {
+      return {
+        ok: false,
+        message: "Fotoğrafın çözünürlüğü çok yüksek. En fazla 60 megapiksel bir fotoğraf seçin.",
+      };
+    }
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     return {

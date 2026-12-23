@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import {
   MOISTURE_GROUPS,
   MOISTURE_GROUP_LABELS,
@@ -25,14 +25,25 @@ type PhotoState =
 
 export function EditPotButton({ pot, csrfToken }: { pot: PotDto; csrfToken: string }) {
   const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={secondaryButtonClass}>
+      <button
+        ref={openerRef}
+        type="button"
+        onClick={() => setOpen(true)}
+        className={secondaryButtonClass}
+      >
         Profili düzenle
       </button>
       {open ? (
-        <PotDialog pot={pot} csrfToken={csrfToken} onClose={() => setOpen(false)} />
+        <PotDialog
+          pot={pot}
+          csrfToken={csrfToken}
+          openerRef={openerRef}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
     </>
   );
@@ -41,10 +52,12 @@ export function EditPotButton({ pot, csrfToken }: { pot: PotDto; csrfToken: stri
 function PotDialog({
   pot,
   csrfToken,
+  openerRef,
   onClose,
 }: {
   pot: PotDto;
   csrfToken: string;
+  openerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   // Fixed when the dialog opens: a background refresh must not pair these
@@ -107,7 +120,13 @@ function PotDialog({
   };
 
   return (
-    <WriteDialog title="Saksı profilini düzenle" submitLabel="Kaydet" send={send} onClose={onClose}>
+    <WriteDialog
+      title="Saksı profilini düzenle"
+      submitLabel="Kaydet"
+      send={send}
+      openerRef={openerRef}
+      onClose={onClose}
+    >
       {(errors) => (
         <>
           <TextField

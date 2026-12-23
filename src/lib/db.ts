@@ -13,6 +13,8 @@ function createClient() {
 
   const isLocal = /(^|@)(localhost|127\.0\.0\.1)[:/]/.test(connectionString);
 
+  // The database time zone must stay UTC (Supabase's default): the adapter both
+  // writes and reads timestamptz without its offset.
   const adapter = new PrismaPg({
     connectionString,
     // Supabase requires TLS. The pooler uses a managed certificate chain that
