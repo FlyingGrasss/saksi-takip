@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import type { PotOption } from "@/app/watering/forms";
 import { MultiLineChart } from "@/components/chart";
 import { ArrowLeftIcon } from "@/components/icons";
 import { RangeTabs, parseRangeMinutes } from "@/components/range-tabs";
@@ -20,7 +21,14 @@ import { getSnapshot } from "@/lib/readings";
 import type { RangeMinutes, Snapshot } from "@/lib/types";
 import { resolveViewMode } from "@/lib/view-mode";
 import { STATUS_LABELS, potStatus } from "@/lib/thresholds";
-import { ProfileSection, SectionError, WateringsSection, WeightsSection } from "./sections";
+import { getPotWateringTotals, getWateringPage } from "@/lib/watering/waterings";
+import {
+  ProfileSection,
+  SectionError,
+  WateringsSection,
+  WateringsSkeleton,
+  WeightsSection,
+} from "./sections";
 
 type PotPageProps = {
   params: Promise<{ id: string }>;
@@ -80,6 +88,7 @@ export default async function PotPage({ params, searchParams }: PotPageProps) {
           pot={pot}
           range={parseRangeMinutes(query.minutes, 1440)}
           weightPage={parsePageParam(query.tartim)}
+          wateringPage={parsePageParam(query.sulama)}
         />
       </Suspense>
     </div>
@@ -108,10 +117,12 @@ async function PotContent({
   pot,
   range,
   weightPage,
+  wateringPage,
 }: {
   pot: PotChannel;
   range: RangeMinutes;
   weightPage: number;
+  wateringPage: number;
 }) {
   const id = pot.index + 1;
   const mode = await resolveViewMode();
@@ -152,8 +163,8 @@ async function PotContent({
       <div className="space-y-6">
         {live ? null : (
           <p className="rounded-xl border border-[#dbe6f5] bg-[#f4f8fe] px-4 py-3 text-sm text-[#1e3a8a]">
-            <span className="font-medium">Demo verisi.</span> Saksı profili, fotoğraf ve tartımlar
-            yalnızca canlı görünümde yer alır.
+            <span className="font-medium">Demo verisi.</span> Saksı profili, fotoğraf, tartımlar
+            ve sulamalar yalnızca canlı görünümde yer alır.
           </p>
         )}
 
@@ -183,6 +194,7 @@ async function PotContent({
               potId={id}
               weights={weights.data}
               minutes={range}
+              wateringPage={wateringPage}
               csrfToken={csrfToken}
             />
           ) : (
@@ -190,9 +202,66 @@ async function PotContent({
           )
         ) : null}
 
-        <WateringsSection />
+        {live ? (
+          <Suspense fallback={<WateringsSkeleton />}>
+            <PotWaterings
+              pot={{
+                id,
+                label: title,
+                suggestion:
+                  weights?.ok && weights.data.latest
+                    ? {
+                        grams: weights.data.latest.grams,
+                        measuredAt: weights.data.latest.measuredAt,
+                      }
+                    : null,
+              }}
+              range={range}
+              weightPage={weightPage}
+              wateringPage={wateringPage}
+              csrfToken={csrfToken}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </>
+  );
+}
+
+/** Streams after the rest, so slow or missing watering tables hold nothing back. */
+async function PotWaterings({
+  pot,
+  range,
+  weightPage,
+  wateringPage,
+  csrfToken,
+}: {
+  pot: PotOption;
+  range: RangeMinutes;
+  weightPage: number;
+  wateringPage: number;
+  csrfToken: string | null;
+}) {
+  const result = await load("waterings", async () => {
+    const { prisma } = await import("@/lib/db");
+    const [waterings, totals] = await Promise.all([
+      getWateringPage(prisma, pot.id, wateringPage),
+      getPotWateringTotals(prisma),
+    ]);
+    return { waterings, total: totals.find((row) => row.potId === pot.id) };
+  });
+  if (!result.ok) {
+    return <SectionError title="Sulamalar" message="Sulama kayıtları yüklenemedi." />;
+  }
+  return (
+    <WateringsSection
+      pot={pot}
+      waterings={result.data.waterings}
+      total={result.data.total}
+      minutes={range}
+      weightPage={weightPage}
+      csrfToken={csrfToken}
+    />
   );
 }
 

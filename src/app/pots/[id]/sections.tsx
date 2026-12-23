@@ -1,6 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { WATERINGS_HEADING_ID, type PotOption } from "@/app/watering/forms";
+import { WateringList } from "@/app/watering/sections";
+import { AddWateringButton } from "@/app/watering/watering-editor";
 import { Card, Pill, Stat } from "@/components/ui";
 import {
   MOISTURE_GROUP_LABELS,
@@ -10,11 +13,19 @@ import {
 } from "@/lib/experiment/contracts";
 import { waterDeficitMl } from "@/lib/experiment/water-deficit";
 import type { WeightPage } from "@/lib/experiment/weights";
+import type { PotWateringTotal, WateringPage } from "@/lib/watering/waterings";
 import { WEIGHTS_HEADING_ID, formatAmount, formatWeighTime } from "./forms";
 import { EditPotButton } from "./pot-editor";
 import { AddWeightButton, WeightActions } from "./weight-editor";
 
 const NO_DATA = "Veri yok";
+
+const pageLinkClass =
+  "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-[#a1a1aa]";
+
+/** The two lists page separately, so each link keeps the other list's page. */
+const potPageHref = (potId: number, minutes: number, weightPage: number, wateringPage: number) =>
+  `/pots/${potId}?minutes=${minutes}&tartim=${weightPage}&sulama=${wateringPage}`;
 
 const withUnit = (value: string | null, unit: string) =>
   value === null ? NO_DATA : `${formatAmount(value)} ${unit}`;
@@ -138,18 +149,18 @@ export function WeightsSection({
   potId,
   weights,
   minutes,
+  wateringPage,
   csrfToken,
 }: {
   potId: number;
   weights: WeightPage;
-  /** Chart range, kept while paging. */
+  /** Chart range and watering page, kept while paging. */
   minutes: number;
+  wateringPage: number;
   csrfToken: string | null;
 }) {
   const { entries, latest, page, pageCount, total } = weights;
-  const pageHref = (target: number) => `/pots/${potId}?minutes=${minutes}&tartim=${target}`;
-  const pageLinkClass =
-    "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-[#a1a1aa]";
+  const pageHref = (target: number) => potPageHref(potId, minutes, target, wateringPage);
 
   return (
     <Card>
@@ -220,12 +231,106 @@ export function WeightsSection({
   );
 }
 
-export function WateringsSection() {
+export function WateringsSkeleton() {
   return (
     <Card>
       <SectionHeader title="Sulamalar" />
-      <p className="px-4 py-4 text-sm text-muted sm:px-5">
-        Sulama kayıtları sonraki aşamada eklenecek.
+      <p role="status" className="px-4 py-4 text-sm text-muted sm:px-5">
+        Sulama kayıtları yükleniyor…
+      </p>
+    </Card>
+  );
+}
+
+export function WateringsSection({
+  pot,
+  waterings,
+  total,
+  minutes,
+  weightPage,
+  csrfToken,
+}: {
+  pot: PotOption;
+  waterings: WateringPage;
+  total: PotWateringTotal | undefined;
+  /** Chart range and weigh-in page, kept while paging. */
+  minutes: number;
+  weightPage: number;
+  csrfToken: string | null;
+}) {
+  const { entries, page, pageCount } = waterings;
+  const count = total?.count ?? 0;
+
+  return (
+    <Card>
+      <SectionHeader title="Sulamalar" id={WATERINGS_HEADING_ID}>
+        {csrfToken ? (
+          <AddWateringButton pots={[pot]} defaultPotId={pot.id} csrfToken={csrfToken} />
+        ) : null}
+      </SectionHeader>
+
+      <div className="grid gap-3 border-b border-line px-4 py-4 sm:grid-cols-2 sm:px-5">
+        <Stat
+          label="Toplam verilen su"
+          value={total && count > 0 ? formatAmount(total.totalMl) : NO_DATA}
+          unit={count > 0 ? "mL" : undefined}
+          hint={`${count} sulama kaydı`}
+        />
+        <Stat
+          label="Son sulama"
+          value={total?.lastMl ? formatAmount(total.lastMl) : NO_DATA}
+          unit={total?.lastMl ? "mL" : undefined}
+          hint={
+            total?.lastWateredAt ? formatWeighTime(total.lastWateredAt) : "Sulama kaydı yok"
+          }
+        />
+      </div>
+
+      <WateringList
+        entries={entries}
+        pots={[pot]}
+        csrfToken={csrfToken}
+        headingId={WATERINGS_HEADING_ID}
+      />
+
+      {pageCount > 1 ? (
+        <nav
+          aria-label="Sulama sayfaları"
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm sm:px-5"
+        >
+          <p className="text-muted">
+            Sayfa {page} / {pageCount} · {waterings.total} kayıt
+          </p>
+          <div className="flex gap-2">
+            {page > 1 ? (
+              <Link
+                href={potPageHref(pot.id, minutes, weightPage, page - 1)}
+                scroll={false}
+                className={pageLinkClass}
+              >
+                Daha yeni
+              </Link>
+            ) : null}
+            {page < pageCount ? (
+              <Link
+                href={potPageHref(pot.id, minutes, weightPage, page + 1)}
+                scroll={false}
+                className={pageLinkClass}
+              >
+                Daha eski
+              </Link>
+            ) : null}
+          </div>
+        </nav>
+      ) : null}
+
+      <p className="border-t border-line px-4 py-3 text-sm sm:px-5">
+        <Link
+          href={`/watering?saksi=${pot.id}`}
+          className="font-medium text-ink underline underline-offset-2"
+        >
+          Su ihtiyacı ve pompa debisi
+        </Link>
       </p>
     </Card>
   );
