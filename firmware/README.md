@@ -166,7 +166,9 @@ anahtar takılı değilse `USE_TANK_SENSOR` değerini `0` bırakın.
    adresini ekleyin:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. **Tools → Board → Boards Manager** içinden **esp32 by Espressif Systems**
-   paketini kurun. Arduino-ESP32 2.x ve 3.x sürümleriyle uyumludur.
+   paketini kurun. Kod Arduino-ESP32 2.x ve 3.x
+   düşünülerek yazıldı, ancak ikisiyle de henüz derlenmedi; ilk derlemeye
+   kadar uyumluluk **denenmemiş** sayılmalıdır.
 4. **Library Manager**'dan şu kütüphaneleri kurun:
    - **OneWire** (Paul Stoffregen)
    - **DallasTemperature** (Miles Burton)
@@ -271,7 +273,7 @@ Kalibrasyon için:
 Her örnekte şuna benzer satırlar görürsünüz:
 
 ```text
-[ORNEK] 2026-12-14T12:34:56Z | id=esp32-main-1A2B3C4D-42
+[ORNEK] 2026-12-14T12:34:56Z | id=esp32-main-1A2B3C4D5E6F7081-42
         toprak=21.40 C, nem=%48.2 (ham ADC 2120) | hava=23.10 C, %51.0
         elektrot mV: 641.2, 522.8, 705.4, 498.1, 612.0, 570.3
 [POST] gövde (268 bayt): {"deviceId":"esp32-main",...}
@@ -285,6 +287,8 @@ Her örnekte şuna benzer satırlar görürsünüz:
   değil.
 - `HTTP 429` → sunucu hız sınırı; örnek aralığını artırın veya Upstash
   ayarlarını kontrol edin.
+- `dakikalık istek tavanı doldu` → firmware son 60 saniyede 24 istek başlattı.
+  Örnek karta yazılır; kart yoksa atlanır ve sayılır.
 - `HTTP 400` → gövde doğrulanamadı; firmware'i değiştirdiyseniz JSON
   anahtarlarını kontrol edin.
 - Negatif HTTP kodu / timeout → WiFi veya internet yok; kod bir kez yeniden
@@ -321,7 +325,7 @@ Gönderilen gövde tam olarak şu anahtarları taşır:
 ```json
 {
   "deviceId": "esp32-main",
-  "sampleId": "esp32-main-1A2B3C4D-42",
+  "sampleId": "esp32-main-1A2B3C4D5E6F7081-42",
   "recordedAt": "2026-12-14T12:34:56Z",
   "soilTempC": 21.4,
   "soilMoisture": 48.2,
@@ -340,7 +344,7 @@ Gönderilen gövde tam olarak şu anahtarları taşır:
 
 `recordedAt` cihaz saati yoksa `null` olabilir; diğer ölçümler geçersizse
 `null`, `electrodeMv` ise her zaman altı sayıdır. `sampleId` her açılışta
-`esp_random()` ile üretilen boot kimliği ve artan sayaçtan oluşur; sunucu
+`esp_random()` ile üretilen 64 bitlik boot kimliği ve artan sayaçtan oluşur; sunucu
 aynı `sampleId`'yi ikinci kez kaydetmez.
 
 ### 7.1 `status` alanları
@@ -348,10 +352,10 @@ aynı `sampleId`'yi ikinci kez kaydetmez.
 | Alan | Değer | Anlamı |
 | --- | --- | --- |
 | `wifiRssi` | tam sayı (dBm) veya `null` | Sinyal gücü; okunamazsa `null` |
-| `sdOk` | `true` / `false` / `null` | `true`: kart çalışıyor. `false`: bu açılışta çalışan kart hata verdi veya çıkarıldı. `null`: `USE_SD_CARD 0` ya da kart hiç bulunamadı |
+| `sdOk` | `true` / `false` / `null` | `true`: kart çalışıyor. `false`: bu açılışta çalışan kart hata verdi ve henüz yeniden bağlanamadı. `null`: `USE_SD_CARD 0` ya da kart hiç bulunamadı |
 | `tankOk` | `true` / `false` / `null` | `true`: su yeterli. `false`: su düşük. `null`: `USE_TANK_SENSOR 0` ya da henüz kararlı okuma yok |
 | `uptimeSeconds` | tam sayı | Son açılıştan beri geçen saniye |
-| `pendingSamples` | tam sayı | Kartta gönderilmeyi bekleyen örnek; kart yoksa `0` |
+| `pendingSamples` | tam sayı | Kartta gönderilmeyi bekleyen örnek; kart yoksa veya bağlı değilse `0` |
 
 `null` "takılı değil veya okunamıyor" demektir; sağlam ya da arızalı olarak
 gösterilmemelidir. Karttan sonradan gönderilen örneklerde `status` **bulunmaz**;
@@ -367,36 +371,60 @@ böylece eski bir durum güncel durumun yerine geçmez.
 - **Kalıcı ret:** 400, 413 ve 422 alan örnek `/saksi/red.txt` dosyasına HTTP
   koduyla yazılır ve kuyruğu tıkamaz. Dosya 4 MB olunca `red.old` adını alır,
   önceki `red.old` silinir. Bu dosyalar otomatik olarak yeniden gönderilmez.
+- **Sürekli hata alan tek örnek:** Sunucu diğer örnekleri kabul ederken aynı
+  örnek 409 veya 5xx gibi bir hata almayı sürdürürse, en az 10 deneme ve en
+  az 30 dakika sonra `red.txt` dosyasına taşınır. Sayaç kartta
+  (`/saksi/try.log`) tutulur, yeniden başlatmada silinmez. Bir hata ancak
+  öncesindeki ve sonrasındaki 60 saniye içinde başka bir örnek 2xx aldıysa
+  sayılır. Genel kesinti, 401, 429 ve ağ hataları sayılmaz; örnek süresiz bekler.
+- **`red.txt` yazılamazsa:** Kart arızalı sayılır, `sdOk` `false` olur ve
+  örnek yeniden POST edilmez. Yazılabilene kadar kuyruk da kullanılmaz.
 - **Saat yoksa:** Örnek saklanmaz, çünkü sunucu ona varış zamanını yazardı.
   Seri portta sayısı görünür. Uzun internet kesintisinde kart yeniden
   başlarsa NTP oturana kadar alınan örnekler bu yüzden kaybolur.
 - **Bekleme:** Hatadan sonra 10 s, 20 s, 40 s… en fazla 120 s beklenir; 401 ve
   429'da en az 60 s. Canlı gönderim beklerken örnekler doğrudan karta yazılır,
   5 saniyelik ölçüm sürer.
-- **Hız:** 5 s'lik döngüde en fazla bir eski örnek gönderilir ve son 60
-  saniyede 24 istek aşılmaz (sunucu sınırı 30). Bir saatlik kesinti yaklaşık
-  bir saatte erir. Sıradaki ölçüme 2 saniyeden az kaldıysa eski örnek
-  gönderilmez; bağlantı sürekli çok yavaşsa kuyruk erimez.
-- **Gecikme sınırı:** Gönderim aynı döngüde yapılır. Takılan tek bir eski örnek
-  isteği sıradaki ölçümü birkaç saniye geciktirebilir; ardından bekleme başlar.
-- **Boyut:** En fazla 120960 örnek (5 s aralıkla 7 gün, yaklaşık 62 MB).
-  Dolunca eski örnekler korunur, yeniler saklanmaz ve seri portta sayılır.
+- **Hız:** Canlı örnekler ve yeniden denemeler dahil hiçbir 60 saniyede 24'ten
+  fazla istek başlatılmaz (sunucu sınırı 30). Tavana takılan canlı örnek
+  kuyruğa girer. Hızlı bağlantıda bir saatlik kesinti kabaca 70 dakikada erir.
+- **İlerleme garantisi:** Normalde önce canlı örnek gönderilir. Kuyruk iki
+  döngü ilerlemezse üçüncü döngü kuyruğa ayrılır: yeni örnek kuyruğun sonuna
+  eklenir, en eski kayıt gönderilir ve zaman yeterse ikincisi de gider. Yani
+  sunucuya ulaşılabildiği, saat ayarlı olduğu ve kart çalıştığı sürece
+  bekleme süreleri dışında en eski kayıt en geç üç döngüde bir denenir.
+  İstek başına yaklaşık 3,5 saniyeye kadar kuyruk erir. Daha yavaş bağlantıda
+  kayıtlar sırayla gitmeye devam eder ama kuyruk kısalmaz; istekler 5 saniyeyi
+  aşarsa ölçüm aralığı da uzar.
+- **Gecikme sınırı:** Gönderim ölçümle aynı döngüde yapılır. Kuyruğa ayrılan
+  döngü sıradaki ölçümü yaklaşık 2 saniye geciktirebilir; ölçüm atlanmaz.
+  Takılan bir istek daha uzun geciktirebilir ve ölçüm atlatabilir.
+- **Boyut:** En fazla 120.960 kayıt (yaklaşık 62 MB). Dolunca eski örnekler
+  korunur, yeniler saklanmaz ve seri portta sayılır.
 - **Elektrik kesintisi:** Her kayıt 512 bayttır ve CRC32 taşır. Yarım kalan
   kayıt açılışta fark edilip atlanır; önceki kayıtlar etkilenmez.
-- **Kart sorunu:** Kart 60 saniyede bir denetlenir ve çıkarılıp takılırsa
-  yeniden bağlanır. Kart çalışmazken firmware kartsız sürüm gibi davranır.
+- **Kart sorunu:** Okuma hatası "dosya yok" sayılmaz: hiçbir şey silinmez,
+  kuyruk ilerlemez, kart arızalı işaretlenir ve 5–60 saniye arayla yeniden
+  bağlanır. Kart çalışmazken firmware kartsız sürüm gibi davranır.
 
-Kartı FAT32 biçimlendirin ve yalnızca cihaz kapalıyken çıkarın.
-`/saksi` klasöründeki `q*.dat` ve `ack.log` dosyalarını elle değiştirmeyin.
+**Kartı yalnızca cihazın gücü kesikken takıp çıkarın.** Çalışırken çıkarmak
+dosya sistemini bozabilir. Kartı FAT32 biçimlendirin; `/saksi` klasöründeki
+`q*.dat`, `ack.log` ve `try.log` dosyalarını elle değiştirmeyin.
 
-Terminalden hızlı deneme:
+### 7.3 Sunucu denemesi (firmware'den önce)
+
+Bu istek `status` içerir; sunucunun yeterince yeni olduğunu kanıtlar:
 
 ```bash
 curl.exe -X POST "https://<proje>.vercel.app/api/ingest" \
   -H "Content-Type: application/json" \
   -H "x-device-token: <INGEST_TOKEN>" \
-  -d "{\"deviceId\":\"esp32-main\",\"sampleId\":\"test-1\",\"soilTempC\":21.4,\"soilMoisture\":48.2,\"airTempC\":23.1,\"airHumidity\":51.0,\"electrodeMv\":[641.2,522.8,705.4,498.1,612.0,570.3]}"
+  -d "{\"deviceId\":\"esp32-main\",\"sampleId\":\"test-1\",\"soilTempC\":21.4,\"soilMoisture\":48.2,\"airTempC\":23.1,\"airHumidity\":51.0,\"electrodeMv\":[641.2,522.8,705.4,498.1,612.0,570.3],\"status\":{\"wifiRssi\":-61,\"sdOk\":null,\"tankOk\":null,\"uptimeSeconds\":60,\"pendingSamples\":0}}"
 ```
+
+`HTTP 200` ve `"ok":true` gelmeden firmware'i yüklemeyin. `HTTP 400`
+yanıtında `status` geçiyorsa sunucu eskidir. Bu deneme gerçek bir ölçüm kaydı
+oluşturur ve paneldeki cihaz durumunu değiştirir.
 
 ## 8. HTTPS ve sertifika notu
 

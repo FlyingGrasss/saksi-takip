@@ -143,28 +143,57 @@ static const uint8_t ELECTRODE_PINS[6] = {32, 33, 34, 35, 36, 39};
 #define HTTP_TOTAL_BUDGET_MS 9500
 #define HTTP_RETRY_DELAY_MS 600
 #define HTTP_HANDSHAKE_TIMEOUT_S 5
+#define HTTP_PREVIEW_BYTES 120
+#define HTTP_PREVIEW_TIMEOUT_MS 300
+
+/*
+ * Sunucu sınırı dakikada 30 istektir. Canlı gönderim ve yeniden denemeler
+ * dahil hiçbir istek, son 60 saniyede 24 isteği aşacak şekilde başlatılmaz.
+ */
+#define HTTP_RATE_CEILING 24
+#define HTTP_RATE_WINDOW_MS 60000
+#define POST_RATE_LIMITED -1000  // postPayload: istek hiç gönderilmedi
+
+#if !USE_SD_CARD
+#define SAMPLE_CATCH_UP_MS 0
+#endif
 
 #if USE_SD_CARD
 /*
  * Kuyruk: her örnek 512 baytlık (bir SD sektörü) sabit bir kayıttır.
- * 120960 kayıt = 5 s aralıkla 7 gün, yaklaşık 62 MB.
+ * 120960 kayıt yaklaşık 62 MB tutar.
  */
 #define QUEUE_RECORD_BYTES 512
 #define QUEUE_SEGMENT_RECORDS 512
 #define QUEUE_MAX_RECORDS 120960UL
 #define REJECTED_MAX_BYTES (4UL * 1024UL * 1024UL)
+#define SD_MOUNT_POINT "/sd"
 #define SD_CHECK_INTERVAL_MS 60000
+#define SD_RETRY_MIN_MS 5000
+#define SD_RETRY_MAX_MS 60000
 
-/*
- * Sunucu sınırı dakikada 30 istektir. Canlı örnekler 12 istek kullanır;
- * kuyruk, son 60 saniyedeki toplam istek 24'e ulaşınca bekler.
- */
-#define HTTP_RATE_CEILING 24
-#define HTTP_RATE_WINDOW_MS 60000
 #define BACKLOG_MAX_PER_CYCLE 1
+#define BACKLOG_RATE_RESERVE 2  // canlı örneğe ayrılan istek payı
 #define BACKLOG_MIN_SLACK_MS 2000
 #define BACKLOG_TIMEOUT_MS 2500
 #define BACKLOG_HANDSHAKE_TIMEOUT_S 2
+
+/*
+ * Yavaş bağlantı: kuyruk bu kadar döngü ilerlemezse sıradaki döngü kuyruğa
+ * ayrılır. İkinci kayıt, sıradaki ölçümü en fazla bu kadar geciktirecekse gider.
+ */
+#define BACKLOG_STALL_CYCLES 2
+#define BACKLOG_MAX_OVERRUN_MS 2000
+#define SAMPLE_CATCH_UP_MS BACKLOG_MAX_OVERRUN_MS
+
+/*
+ * Sunucu diğer örnekleri kabul ederken sürekli hata alan kayıt için bütçe.
+ * Sayım, hatadan önceki ve sonraki bu süre içinde 2xx görülürse yapılır.
+ */
+#define POISON_MIN_ATTEMPTS 10
+#define POISON_MIN_SECONDS 1800
+#define POISON_EVIDENCE_MS 60000
+#define POISON_VERDICT 99999  // sunucu kalıcı olarak reddetti
 
 /* Hata sonrası bekleme: her hatada iki katına çıkar. */
 #define BACKOFF_MIN_MS 10000
@@ -190,6 +219,9 @@ static const uint8_t ELECTRODE_PINS[6] = {32, 33, 34, 35, 36, 39};
 #include <FS.h>
 #include <SPI.h>
 #include <SD.h>
+#include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
 #endif
 
 /* ======================= 4) NESNELER =================================== */
@@ -223,12 +255,14 @@ struct Backoff {
 
 static const char QUEUE_DIR[] = "/saksi";
 static const char ACK_PATH[] = "/saksi/ack.log";
+static const char TRIES_PATH[] = "/saksi/try.log";
 static const char REJECTED_PATH[] = "/saksi/red.txt";
 static const char REJECTED_OLD_PATH[] = "/saksi/red.old";
 
 bool sdReady = false;      // kart bağlı ve son işlem başarılı
 bool sdSeen = false;       // kart bu açılışta en az bir kez bağlandı
 uint32_t lastSdCheck = 0;
+uint32_t sdRetryMs = SD_RETRY_MIN_MS;
 
 /* Kuyruk headSeg..tailSeg dosyalarından oluşur; headSeg > tailSeg ise boştur. */
 uint32_t headSeg = 1;
@@ -237,16 +271,42 @@ uint32_t headIndex = 0;    // baştaki dosyada gönderilmiş kayıt sayısı
 uint32_t tailCount = 0;    // sondaki dosyada bulunan kayıt sayısı
 uint32_t pendingCount = 0;
 char recordBuffer[QUEUE_RECORD_BYTES + 1];
+uint32_t headCrc = 0;      // recordBuffer'a okunan baş kaydın kimliği
+
+/* CRC'si tutmayan kayıt; kart yeniden bağlandıktan sonra da tutmazsa atlanır. */
+uint32_t suspectSeg = 0;
+uint32_t suspectIndex = 0;
+
+/* Baş kaydın deneme bütçesi (try.log ile kartta da tutulur). */
+bool triesLoaded = false;
+uint32_t triesCrc = 0;
+uint32_t triesCount = 0;
+uint32_t triesSeconds = 0;
+int triesStatus = 0;
+bool triesTimed = false;   // triesLastAt bu açılışta ayarlandı
+uint32_t triesLastAt = 0;
+bool failurePending = false;  // hata, sonraki 2xx ile doğrulanmayı bekliyor
+uint32_t failureAt = 0;
+
+bool acceptedOnce = false;
+uint32_t lastAcceptedAt = 0;
+
+/* Reddedildiği bilinen kayıt; red.txt yazılamasa da yeniden POST edilmez. */
+int rejectedStatus = 0;
+uint32_t rejectedCrc = 0;
 
 uint32_t noClockCount = 0;  // saat olmadığı için saklanamayan örnek
-uint32_t lostCount = 0;     // kart yok/dolu olduğu için saklanamayan örnek
 
-uint32_t requestTimes[HTTP_RATE_CEILING];
-uint32_t requestTotal = 0;
 Backoff liveBackoff = {0, 0};
 Backoff backlogBackoff = {0, 0};
 uint8_t backlogQuota = 0;
+uint8_t stalledCycles = 0;
 #endif
+
+uint32_t requestTimes[HTTP_RATE_CEILING];
+uint32_t requestTotal = 0;
+uint32_t lastRequestMs = 0;  // son tamamlanan isteğin süresi
+uint32_t lostCount = 0;      // gönderilemeyen ve saklanamayan örnek
 
 #if USE_TANK_SENSOR
 int tankRawLevel = -1;
@@ -255,7 +315,10 @@ uint32_t tankChangedAt = 0;
 uint8_t tankPolls = 0;
 #endif
 
-uint32_t bootId = 0;
+/* deviceId + "-" + 16 hane + "-" + en çok 10 hane, sampleId'ye sığmalıdır. */
+static_assert(sizeof(DEVICE_ID) + 27 < sizeof(Sample::sampleId), "DEVICE_ID en fazla 35 karakter");
+uint32_t bootIdHigh = 0;
+uint32_t bootIdLow = 0;
 uint32_t sampleCounter = 0;
 uint32_t nextSampleAt = 0;
 uint32_t lastWiFiAttempt = 0;
@@ -477,7 +540,7 @@ const char *tankStatusJson() {
 String buildStatusJson() {
   uint32_t pending = 0;
 #if USE_SD_CARD
-  pending = pendingCount;
+  if (sdReady) pending = pendingCount;  // kart bağlı değilken sayı bilinmez.
 #endif
 
   // RSSI bağlı değilken 0 döner; gerçek değer her zaman negatiftir.
@@ -566,8 +629,40 @@ bool isSuccess(int status) {
   return status >= 200 && status < 300;
 }
 
+/* Son 60 saniyede (tavan - reserve) istekten azı başlatıldıysa true döner. */
+bool rateAllows(uint8_t reserve) {
+  const uint32_t limit = HTTP_RATE_CEILING - reserve;
+  if (requestTotal < limit) return true;
+  const uint32_t startedAt = requestTimes[(requestTotal - limit) % HTTP_RATE_CEILING];
+  return (millis() - startedAt) >= HTTP_RATE_WINDOW_MS;
+}
+
 /*
- * Son denemenin HTTP kodunu döndürür; ağ hatasında 0 veya negatiftir.
+ * Yanıtın yalnızca ilk baytlarını log için okur. İlk baytı en fazla
+ * HTTP_PREVIEW_TIMEOUT_MS bekler, sonra yalnızca hazır olanı alır.
+ */
+void readPreview(HTTPClient &http, char *out, size_t outSize) {
+  size_t length = 0;
+  auto *stream = http.getStreamPtr();
+  const uint32_t startedAt = millis();
+  while (stream != nullptr && length < outSize - 1 &&
+         (millis() - startedAt) < HTTP_PREVIEW_TIMEOUT_MS) {
+    if (stream->available() > 0) {
+      const int value = stream->read();
+      if (value < 0) break;
+      out[length++] = (value < 32 || value == 127) ? ' ' : (char)value;
+    } else if (length > 0 || http.getSize() == 0 || !stream->connected()) {
+      break;
+    } else {
+      delay(5);
+    }
+  }
+  out[length] = '\0';
+}
+
+/*
+ * Son denemenin HTTP kodunu döndürür; ağ hatasında 0 veya negatiftir. Hız
+ * tavanı yüzünden hiç istek gönderilmediyse POST_RATE_LIMITED döner.
  * Yanıt gövdesi yalnızca loglanır, hiçbir işlemi tetiklemez.
  */
 int postPayload(const String &body, uint8_t maxAttempts, uint16_t timeoutMs,
@@ -586,6 +681,11 @@ int postPayload(const String &body, uint8_t maxAttempts, uint16_t timeoutMs,
     if ((millis() - startedAt) >= HTTP_TOTAL_BUDGET_MS) {
       Serial.println("[POST] Toplam süre bütçesi doldu.");
       break;
+    }
+
+    if (!rateAllows(0)) {
+      Serial.println("[POST] dakikalık istek tavanı doldu.");
+      return attempt == 1 ? POST_RATE_LIMITED : status;
     }
 
     WiFiClientSecure client;
@@ -609,17 +709,20 @@ int postPayload(const String &body, uint8_t maxAttempts, uint16_t timeoutMs,
       http.addHeader("x-device-token", INGEST_TOKEN);
 
       const uint32_t requestStarted = millis();
-#if USE_SD_CARD
       requestTimes[requestTotal % HTTP_RATE_CEILING] = requestStarted;
       requestTotal++;
-#endif
       status = http.POST(body);
-      String response = status > 0 ? http.getString() : http.errorToString(status);
+      char preview[HTTP_PREVIEW_BYTES + 1];
+      if (status > 0) {
+        readPreview(http, preview, sizeof(preview));
+      } else {
+        snprintf(preview, sizeof(preview), "%s", http.errorToString(status).c_str());
+      }
       http.end();
+      lastRequestMs = millis() - requestStarted;
 
       Serial.printf("[POST] deneme %u: HTTP %d (%lu ms) %s\n", attempt, status,
-                    (unsigned long)(millis() - requestStarted),
-                    response.substring(0, 160).c_str());
+                    (unsigned long)lastRequestMs, preview);
 
       if (isSuccess(status)) return status;
     }
@@ -634,7 +737,11 @@ int postPayload(const String &body, uint8_t maxAttempts, uint16_t timeoutMs,
 /* ----------------------- SD kart kuyruğu --------------------------------
  * /saksi/qNNNNNNNN.dat : 512 baytlık kayıtlar (CRC32 + JSON + boşluk + \n)
  * /saksi/ack.log       : baştaki dosyada kaç kaydın bittiği (sona ekleme)
+ * /saksi/try.log       : baştaki kaydın deneme bütçesi (sona ekleme)
  * /saksi/red.txt       : sunucunun kalıcı olarak reddettiği örnekler
+ *
+ * Okuma hatası "dosya yok" sayılmaz: hata olunca hiçbir şey silinmez, baş
+ * ilerlemez, kart arızalı işaretlenir ve yeniden bağlanmadan kullanılmaz.
  *
  * Elektrik kesintisi: yarım kalan kayıt CRC'den anlaşılır ve atlanır; ack
  * kaybolursa örnek yeniden gönderilir, sunucu aynı sampleId'yi yok sayar.
@@ -658,28 +765,53 @@ void segmentPath(char *out, size_t outSize, uint32_t segment) {
 bool sdFail(const char *step) {
   sdReady = false;
   lastSdCheck = millis();
-  Serial.printf("[SD] hata: %s. Kart daha sonra yeniden denenecek.\n", step);
+  Serial.printf("[SD] hata: %s. Kart %lu sn sonra yeniden denenecek.\n", step,
+                (unsigned long)(sdRetryMs / 1000));
   return false;
 }
 
-/* Dosya yoksa 0 döner. */
-size_t sdFileSize(const char *path) {
-  if (!SD.exists(path)) return 0;
-  File file = SD.open(path, FILE_READ);
-  if (!file) return 0;
-  const size_t size = file.size();
-  file.close();
-  return size;
+enum PathState { PATH_ERROR, PATH_ABSENT, PATH_FOUND };
+
+/*
+ * SD.exists() okuma hatasında da false döner. stat() ise nedeni errno ile
+ * bildirir: yalnızca ENOENT, üstelik klasör okunabiliyorsa, "yok" demektir.
+ */
+PathState pathState(const char *path, size_t &size) {
+  char full[48];
+  struct stat info;
+  size = 0;
+
+  snprintf(full, sizeof(full), "%s%s", SD_MOUNT_POINT, path);
+  errno = 0;
+  if (stat(full, &info) == 0) {
+    size = (size_t)info.st_size;
+    return PATH_FOUND;
+  }
+  if (errno != ENOENT) return PATH_ERROR;
+
+  snprintf(full, sizeof(full), "%s%s", SD_MOUNT_POINT, QUEUE_DIR);
+  if (stat(full, &info) != 0 || !S_ISDIR(info.st_mode)) return PATH_ERROR;
+  return PATH_ABSENT;
+}
+
+/* Dosya zaten yoksa da başarılıdır; durum okunamıyorsa hiçbir şey silmez. */
+bool removeIfPresent(const char *path) {
+  size_t size = 0;
+  const PathState state = pathState(path, size);
+  if (state == PATH_ABSENT) return true;
+  return state == PATH_FOUND && SD.remove(path);
 }
 
 /* Sona ekler; kapatma hatası bildirilmediği için boyut ayrıca doğrulanır. */
 bool sdAppend(const char *path, const char *data, size_t length) {
-  const size_t before = sdFileSize(path);
+  size_t before = 0;
+  size_t after = 0;
+  if (pathState(path, before) == PATH_ERROR) return false;
   File file = SD.open(path, FILE_APPEND);
   if (!file) return false;
   const size_t written = file.write((const uint8_t *)data, length);
   file.close();
-  return written == length && sdFileSize(path) == before + length;
+  return written == length && pathState(path, after) == PATH_FOUND && after == before + length;
 }
 
 bool writeAck() {
@@ -690,16 +822,25 @@ bool writeAck() {
   return sdAppend(ACK_PATH, line, (size_t)n);
 }
 
-/* ack.log içinden baştaki dosyaya ait son geçerli konumu okur. */
-bool loadAck() {
+/*
+ * ack.log içinden baştaki dosyaya ait son geçerli konumu okur. Dosyadaki
+ * kayıt sayısını aşan konum kabul edilmez; en fazla yinelenen gönderim olur.
+ */
+bool loadAck(uint32_t headRecords) {
   headIndex = 0;
-  if (!SD.exists(ACK_PATH)) return true;
+  size_t size = 0;
+  const PathState state = pathState(ACK_PATH, size);
+  if (state != PATH_FOUND) return state == PATH_ABSENT;
 
   File file = SD.open(ACK_PATH, FILE_READ);
   if (!file) return false;
   char line[25];
-  bool damaged = (file.size() % 24) != 0;
-  while (file.read((uint8_t *)line, 24) == 24) {
+  bool damaged = (size % 24) != 0;
+  for (size_t i = 0; i < size / 24; i++) {
+    if (file.read((uint8_t *)line, 24) != 24) {
+      file.close();
+      return false;
+    }
     line[24] = '\0';
     unsigned long segment = 0, index = 0, crc = 0;
     if (sscanf(line, "%8lu %5lu %8lX", &segment, &index, &crc) != 3 ||
@@ -707,7 +848,12 @@ bool loadAck() {
       damaged = true;
       break;  // Eksik ack yalnızca yinelenen gönderime yol açar.
     }
-    if (segment == headSeg && index > headIndex) headIndex = (uint32_t)index;
+    if (segment != headSeg) continue;
+    if (index > headRecords) {
+      damaged = true;
+    } else if (index > headIndex) {
+      headIndex = (uint32_t)index;
+    }
   }
   file.close();
 
@@ -719,16 +865,26 @@ bool loadAck() {
   return true;
 }
 
-/* Biten baş dosyaları siler. Sıra önemlidir: önce veri, sonra ack. */
+/*
+ * Biten baş dosyaları siler. Sıra önemlidir: önce veri, sonra ack. Dosyanın
+ * durumu kesin olarak okunamazsa silmez ve ilerlemez, false döner.
+ */
 bool dropFinishedSegments() {
   char path[32];
   while (headSeg <= tailSeg) {
+    size_t size = 0;
     segmentPath(path, sizeof(path), headSeg);
-    if (SD.exists(path)) {
-      if (headIndex < sdFileSize(path) / QUEUE_RECORD_BYTES) return true;
+    const PathState state = pathState(path, size);
+    if (state == PATH_ERROR) return false;
+
+    const uint32_t records = size / QUEUE_RECORD_BYTES;
+    // Bellekteki sayıdan az kayıt görünüyorsa okuma güvenilir değildir.
+    if (headSeg == tailSeg && records < tailCount) return false;
+    if (state == PATH_FOUND) {
+      if (headIndex < records) return true;
       if (!SD.remove(path)) return false;
     }
-    if (SD.exists(ACK_PATH) && !SD.remove(ACK_PATH)) return false;
+    if (!removeIfPresent(ACK_PATH)) return false;
     headSeg++;
     headIndex = 0;
   }
@@ -737,43 +893,71 @@ bool dropFinishedSegments() {
   return true;
 }
 
+/* Kuyruk dosyalarını sayar; liste yarıda kesilirse (errno) false döner. */
+bool scanQueue(uint32_t &records, uint32_t &headRecords, size_t &tailBytes) {
+  DIR *dir = opendir(SD_MOUNT_POINT "/saksi");
+  if (dir == nullptr) return false;
+
+  bool ok = true;
+  while (true) {
+    errno = 0;
+    const struct dirent *entry = readdir(dir);
+    if (entry == nullptr) {
+      ok = errno == 0;
+      break;
+    }
+    unsigned long segment = 0;
+    if (strlen(entry->d_name) != 13 || sscanf(entry->d_name, "q%8lu.dat", &segment) != 1 ||
+        segment == 0) {
+      continue;
+    }
+
+    char path[32];
+    size_t size = 0;
+    segmentPath(path, sizeof(path), (uint32_t)segment);
+    if (pathState(path, size) != PATH_FOUND) {
+      ok = false;
+      break;
+    }
+    const uint32_t count = size / QUEUE_RECORD_BYTES;
+    if (tailSeg == 0 || segment < headSeg) {
+      headSeg = (uint32_t)segment;
+      headRecords = count;
+    }
+    if (segment > tailSeg) {
+      tailSeg = (uint32_t)segment;
+      tailBytes = size;
+    }
+    records += count;
+  }
+  closedir(dir);
+  return ok;
+}
+
+bool settleKnownRejection();
+
 /* Kartı bağlar ve kuyruğun durumunu dosyalardan yeniden kurar. */
 bool mountQueue() {
   lastSdCheck = millis();
   sdReady = false;
+  // Kart düzelene kadar aralık büyür; başarılı bir yazma başa döndürür.
+  sdRetryMs = sdRetryMs * 2 > SD_RETRY_MAX_MS ? SD_RETRY_MAX_MS : sdRetryMs * 2;
   SD.end();
-  if (!SD.begin(PIN_SD_CS, SPI, SD_SPI_HZ)) {
+  if (!SD.begin(PIN_SD_CS, SPI, SD_SPI_HZ, SD_MOUNT_POINT)) {
     Serial.println("[SD] kart bulunamadı veya okunamadı.");
     return false;
   }
   sdSeen = true;
 
   if (!SD.exists(QUEUE_DIR) && !SD.mkdir(QUEUE_DIR)) return sdFail("klasör açılamadı");
-  File dir = SD.open(QUEUE_DIR);
-  if (!dir || !dir.isDirectory()) return sdFail("klasör okunamadı");
 
   uint32_t records = 0;
+  uint32_t headRecords = 0;
+  size_t tailBytes = 0;
   headSeg = 1;
   tailSeg = 0;
   tailCount = 0;
-  size_t tailBytes = 0;
-  for (File file = dir.openNextFile(); file; file = dir.openNextFile()) {
-    const char *name = file.name();
-    const char *slash = strrchr(name, '/');
-    if (slash != nullptr) name = slash + 1;
-
-    unsigned long segment = 0;
-    if (strlen(name) == 13 && sscanf(name, "q%8lu.dat", &segment) == 1 && segment > 0) {
-      if (tailSeg == 0 || segment < headSeg) headSeg = (uint32_t)segment;
-      if (segment > tailSeg) {
-        tailSeg = (uint32_t)segment;
-        tailBytes = file.size();
-      }
-      records += file.size() / QUEUE_RECORD_BYTES;
-    }
-    file.close();
-  }
-  dir.close();
+  if (!scanQueue(records, headRecords, tailBytes)) return sdFail("kuyruk listelenemedi");
 
   // Yarım kalan son kaydı 512 bayta tamamla; CRC tutmadığı için atlanacaktır.
   const size_t torn = tailBytes % QUEUE_RECORD_BYTES;
@@ -786,16 +970,16 @@ bool mountQueue() {
     if (!sdAppend(path, recordBuffer, missing)) return sdFail("yarım kayıt onarılamadı");
     tailBytes += missing;
     records++;
+    if (headSeg == tailSeg) headRecords++;
   }
   tailCount = tailBytes / QUEUE_RECORD_BYTES;
 
   // Veri silinip ack silinemeden elektrik kesildiyse kalan ack yeni dosyaya uymaz.
-  if (headSeg > tailSeg && SD.exists(ACK_PATH) && !SD.remove(ACK_PATH)) {
-    return sdFail("eski ack.log silinemedi");
-  }
-  if (!loadAck()) return sdFail("ack.log okunamadı");
-  pendingCount = records > headIndex ? records - headIndex : 0;
+  if (headSeg > tailSeg && !removeIfPresent(ACK_PATH)) return sdFail("eski ack.log silinemedi");
+  if (!loadAck(headRecords)) return sdFail("ack.log okunamadı");
+  pendingCount = records - headIndex;
   if (!dropFinishedSegments()) return sdFail("biten dosya silinemedi");
+  if (!settleKnownRejection()) return false;
 
   sdReady = true;
   Serial.printf("[SD] hazır, bekleyen örnek: %lu\n", (unsigned long)pendingCount);
@@ -836,6 +1020,7 @@ bool enqueueSample(const String &body) {
   if (!sdAppend(path, recordBuffer, QUEUE_RECORD_BYTES)) return sdFail("örnek yazılamadı");
   tailCount++;
   pendingCount++;
+  sdRetryMs = SD_RETRY_MIN_MS;
   return true;
 }
 
@@ -854,6 +1039,7 @@ bool readHead(bool &valid) {
   unsigned long crc = 0;
   valid = sscanf(recordBuffer, "%8lX", &crc) == 1 &&
           (uint32_t)crc == crc32Of(recordBuffer + 9, QUEUE_RECORD_BYTES - 9);
+  headCrc = (uint32_t)crc;
   return true;
 }
 
@@ -861,8 +1047,16 @@ bool readHead(bool &valid) {
 bool ackHead() {
   headIndex++;
   if (pendingCount > 0) pendingCount--;
+  stalledCycles = 0;
   if (!writeAck()) return sdFail("ack yazılamadı");
   if (!dropFinishedSegments()) return sdFail("biten dosya silinemedi");
+  // Satırlar kaydın CRC'siyle eşleştiği için kalan bir try.log zararsızdır.
+  if (triesCount > 0) {
+    triesCount = 0;
+    triesLoaded = false;
+    if (!removeIfPresent(TRIES_PATH)) return sdFail("try.log silinemedi");
+  }
+  sdRetryMs = SD_RETRY_MIN_MS;
   return true;
 }
 
@@ -872,10 +1066,10 @@ bool isPermanentRejection(int status) {
 
 /* Reddedilen örnek silinmez; incelenmek üzere ayrı dosyaya yazılır. */
 bool storeRejected(int status, const String &body) {
-  if (sdFileSize(REJECTED_PATH) >= REJECTED_MAX_BYTES) {
-    if (SD.exists(REJECTED_OLD_PATH) && !SD.remove(REJECTED_OLD_PATH)) {
-      return sdFail("red.old silinemedi");
-    }
+  size_t size = 0;
+  if (pathState(REJECTED_PATH, size) == PATH_ERROR) return sdFail("red.txt okunamadı");
+  if (size >= REJECTED_MAX_BYTES) {
+    if (!removeIfPresent(REJECTED_OLD_PATH)) return sdFail("red.old silinemedi");
     if (!SD.rename(REJECTED_PATH, REJECTED_OLD_PATH)) return sdFail("red.txt taşınamadı");
   }
 
@@ -886,6 +1080,111 @@ bool storeRejected(int status, const String &body) {
   if (!sdAppend(REJECTED_PATH, line.c_str(), line.length())) return sdFail("red.txt yazılamadı");
   Serial.printf("[SD] HTTP %d: örnek red.txt dosyasına ayrıldı.\n", status);
   return true;
+}
+
+/* try.log satırı: kayıt CRC, deneme, saniye, HTTP kodu, satır CRC (37 bayt). */
+#define TRIES_LINE_BYTES 37
+
+bool writeTries() {
+  char line[48];
+  int n = snprintf(line, sizeof(line), "%08lX %05lu %08lu %03d ", (unsigned long)triesCrc,
+                   (unsigned long)triesCount, (unsigned long)triesSeconds, triesStatus);
+  n += snprintf(line + n, sizeof(line) - n, "%08lX\n", (unsigned long)crc32Of(line, n));
+  return sdAppend(TRIES_PATH, line, (size_t)n);
+}
+
+/* Baştaki kaydın bütçesini karttan okur; aynı kayıt için bir kez çalışır. */
+bool loadTries() {
+  if (triesLoaded && triesCrc == headCrc) return true;
+  triesLoaded = false;
+  triesCrc = headCrc;
+  triesCount = 0;
+  triesSeconds = 0;
+  triesStatus = 0;
+  triesTimed = false;
+  failurePending = false;
+
+  size_t size = 0;
+  const PathState state = pathState(TRIES_PATH, size);
+  if (state == PATH_ERROR) return false;
+  if (state == PATH_FOUND) {
+    File file = SD.open(TRIES_PATH, FILE_READ);
+    if (!file) return false;
+    bool damaged = (size % TRIES_LINE_BYTES) != 0;
+    char line[TRIES_LINE_BYTES + 1];
+    for (size_t i = 0; i < size / TRIES_LINE_BYTES; i++) {
+      if (file.read((uint8_t *)line, TRIES_LINE_BYTES) != TRIES_LINE_BYTES) {
+        file.close();
+        return false;
+      }
+      line[TRIES_LINE_BYTES] = '\0';
+      unsigned long record = 0, count = 0, seconds = 0, crc = 0;
+      int status = 0;
+      if (sscanf(line, "%8lX %5lu %8lu %3d %8lX", &record, &count, &seconds, &status, &crc) != 5 ||
+          (uint32_t)crc != crc32Of(line, 28)) {
+        damaged = true;
+        break;
+      }
+      if ((uint32_t)record != triesCrc) continue;
+      triesCount = (uint32_t)count;
+      triesSeconds = (uint32_t)seconds;
+      triesStatus = status;
+    }
+    file.close();
+    if (damaged) {
+      if (!SD.remove(TRIES_PATH)) return false;
+      if (triesCount > 0 && !writeTries()) return false;
+    }
+  }
+  triesLoaded = true;
+  return true;
+}
+
+/*
+ * Bir örnek 2xx aldı. Baştaki kayıt kısa süre önce hata aldıysa sorun genel
+ * bir kesinti değil o kayıttır; deneme bütçesine işlenir.
+ */
+void noteAccepted() {
+  const uint32_t now = millis();
+  acceptedOnce = true;
+  lastAcceptedAt = now;
+  if (!failurePending) return;
+  failurePending = false;
+  if (!triesLoaded || (now - failureAt) > POISON_EVIDENCE_MS) return;
+
+  if (triesTimed) triesSeconds += (failureAt - triesLastAt) / 1000;
+  triesTimed = true;
+  triesLastAt = failureAt;
+  if (triesCount < POISON_VERDICT - 1) triesCount++;
+  Serial.printf("[SD] baştaki örnek HTTP %d alıyor: %lu deneme, %lu sn.\n", triesStatus,
+                (unsigned long)triesCount, (unsigned long)triesSeconds);
+  if (sdReady && !writeTries()) sdFail("try.log yazılamadı");
+}
+
+bool triesExhausted() {
+  return triesCount == POISON_VERDICT ||
+         (triesCount >= POISON_MIN_ATTEMPTS && triesSeconds >= POISON_MIN_SECONDS);
+}
+
+/* recordBuffer'daki reddedilmiş baş kaydı red.txt'ye taşır; POST yapmaz. */
+bool moveHeadToRejected() {
+  String body = String(recordBuffer + 9);
+  body.trim();
+  if (!storeRejected(rejectedStatus, body)) return false;
+  rejectedStatus = 0;
+  return ackHead();
+}
+
+/*
+ * red.txt daha önce yazılamadıysa kart yeniden bağlanırken bir daha denenir.
+ * Yazılana kadar kart arızalı sayılır.
+ */
+bool settleKnownRejection() {
+  if (rejectedStatus == 0 || pendingCount == 0) return true;
+  bool valid = false;
+  if (!readHead(valid)) return sdFail("kuyruk okunamadı");
+  if (!valid || headCrc != rejectedCrc) return true;
+  return moveHeadToRejected();
 }
 
 bool backoffActive(const Backoff &backoff) {
@@ -911,7 +1210,13 @@ void keepUnsentSample(const Sample &sample) {
                   (unsigned long)noClockCount);
     return;
   }
-  if (sdReady && enqueueSample(buildPayload(sample, false))) {
+  bool stored = sdReady && enqueueSample(buildPayload(sample, false));
+  // Geçici kart hatasında ilk yeniden bağlanma beklemeden yapılır; olası çift
+  // kaydı sunucu sampleId ile eler.
+  if (!stored && !sdReady && sdSeen && sdRetryMs == SD_RETRY_MIN_MS && mountQueue()) {
+    stored = enqueueSample(buildPayload(sample, false));
+  }
+  if (stored) {
     Serial.printf("[SD] örnek saklandı, bekleyen: %lu\n", (unsigned long)pendingCount);
     return;
   }
@@ -919,66 +1224,116 @@ void keepUnsentSample(const Sample &sample) {
   Serial.printf("[SD] örnek saklanamadı (toplam %lu).\n", (unsigned long)lostCount);
 }
 
-/* Son 60 saniyedeki istek sayısı tavana ulaştıysa false döner. */
-bool rateAllowsBacklog() {
-  if (requestTotal < HTTP_RATE_CEILING) return true;
-  return (millis() - requestTimes[requestTotal % HTTP_RATE_CEILING]) >= HTTP_RATE_WINDOW_MS;
-}
-
 /*
- * Canlı örnek başarıyla gittikten sonra, sıradaki ölçüme yeterli süre varsa
- * en eski kaydı tek denemeyle gönderir.
+ * En eski kaydı tek denemeyle gönderir. Kayıt kuyruktan çıktıysa (2xx veya
+ * red.txt) true döner.
  */
-void serviceBacklog() {
-  const int32_t slack = (int32_t)(nextSampleAt - millis());
-  if (slack < BACKLOG_MIN_SLACK_MS) return;
-
-  if ((millis() - lastSdCheck) >= SD_CHECK_INTERVAL_MS) {
-    lastSdCheck = millis();
-    if (!sdReady) {
-      mountQueue();
-      return;
-    }
-    if (!SD.exists(QUEUE_DIR)) {
-      sdFail("karta erişilemiyor");
-      return;
-    }
-  }
-
-  if (!sdReady || pendingCount == 0 || backlogQuota == 0) return;
-  if (WiFi.status() != WL_CONNECTED || backoffActive(backlogBackoff) || !rateAllowsBacklog()) {
-    return;
-  }
-  backlogQuota--;
+bool sendHead(uint16_t timeoutMs, uint8_t handshakeSeconds) {
+  if (!sdReady || pendingCount == 0 || WiFi.status() != WL_CONNECTED) return false;
+  if (backoffActive(backlogBackoff) || !rateAllows(BACKLOG_RATE_RESERVE)) return false;
 
   bool valid = false;
-  if (!readHead(valid) || (!valid && !readHead(valid))) {
-    sdFail("kuyruk okunamadı");
-    return;
-  }
+  if (!readHead(valid)) return sdFail("kuyruk okunamadı");
   if (!valid) {
+    if (suspectSeg != headSeg || suspectIndex != headIndex) {
+      suspectSeg = headSeg;
+      suspectIndex = headIndex;
+      return sdFail("kaydın CRC'si tutmuyor");
+    }
     Serial.println("[SD] bozuk (yarım kalmış) kayıt atlandı.");
-    ackHead();
-    return;
+    suspectSeg = 0;
+    return ackHead();
+  }
+  if (!loadTries()) return sdFail("try.log okunamadı");
+  if (triesExhausted()) {
+    rejectedStatus = triesStatus;
+    rejectedCrc = headCrc;
+    return moveHeadToRejected();
   }
 
   String body = String(recordBuffer + 9);
   body.trim();
   Serial.printf("[SD] bekleyen %lu örnekten en eskisi gönderiliyor.\n",
                 (unsigned long)pendingCount);
-  const int status = postPayload(body, 1, BACKLOG_TIMEOUT_MS, BACKLOG_HANDSHAKE_TIMEOUT_S);
+  const int status = postPayload(body, 1, timeoutMs, handshakeSeconds);
 
   if (isSuccess(status)) {
     backlogBackoff.delayMs = 0;
-    ackHead();
-  } else if (isPermanentRejection(status)) {
-    backlogBackoff.delayMs = 0;
-    if (storeRejected(status, body)) ackHead();
-  } else {
-    backoffFail(backlogBackoff, status);
-    Serial.printf("[SD] örnek kuyrukta kaldı, %lu sn beklenecek.\n",
-                  (unsigned long)(backlogBackoff.delayMs / 1000));
+    failurePending = false;
+    noteAccepted();
+    return ackHead();
   }
+  if (isPermanentRejection(status)) {
+    // Karar önce karta yazılır; yeniden başlatmada da tekrar POST edilmez.
+    backlogBackoff.delayMs = 0;
+    rejectedStatus = status;
+    rejectedCrc = headCrc;
+    triesStatus = status;
+    triesCount = POISON_VERDICT;
+    if (!writeTries()) return sdFail("try.log yazılamadı");
+    return moveHeadToRejected();
+  }
+  if (status == POST_RATE_LIMITED) return false;
+
+  backoffFail(backlogBackoff, status);
+  if (status > 0) {
+    stalledCycles = 0;  // Sunucuya ulaşıldı; engel bağlantı hızı değil.
+    if (status != 401 && status != 429 && acceptedOnce &&
+        (millis() - lastAcceptedAt) <= POISON_EVIDENCE_MS) {
+      failurePending = true;
+      failureAt = millis();
+      triesStatus = status;
+    }
+  }
+  Serial.printf("[SD] örnek kuyrukta kaldı, %lu sn beklenecek.\n",
+                (unsigned long)(backlogBackoff.delayMs / 1000));
+  return false;
+}
+
+/*
+ * Kuyruk ilerleyemiyorsa bu döngüyü kuyruğa ayırır: yeni örnek sona eklenir,
+ * baştaki gönderilir. Bir ekleyip bir göndermek kuyruğu kısaltmayacağı için,
+ * sıradaki ölçümü fazla geciktirmeyecekse ikinci kayıt da gönderilir.
+ */
+bool replayFirst(const Sample &sample) {
+  if (stalledCycles <= BACKLOG_STALL_CYCLES || backoffActive(backlogBackoff) ||
+      !rateAllows(BACKLOG_RATE_RESERVE)) {
+    return false;
+  }
+  Serial.println("[SD] kuyruk ilerlemiyor; bu döngü kuyruğa ayrıldı.");
+
+  // Kuyruk doluysa önce baştan yer açılır.
+  const bool full = pendingCount >= QUEUE_MAX_RECORDS;
+  if (!full) keepUnsentSample(sample);
+  const bool advanced = sendHead(HTTP_ATTEMPT_TIMEOUT_MS, HTTP_HANDSHAKE_TIMEOUT_S);
+  if (full) keepUnsentSample(sample);
+
+  const int32_t lateness = (int32_t)(millis() + lastRequestMs - nextSampleAt);
+  if (advanced && lateness <= BACKLOG_MAX_OVERRUN_MS) {
+    sendHead(HTTP_ATTEMPT_TIMEOUT_MS, HTTP_HANDSHAKE_TIMEOUT_S);
+  }
+  return true;
+}
+
+/* Kartı düzenli denetler; arızadan sonra artan aralıklarla yeniden bağlar. */
+void serviceCard() {
+  const uint32_t interval = sdReady ? SD_CHECK_INTERVAL_MS : sdRetryMs;
+  if ((millis() - lastSdCheck) < interval) return;
+  lastSdCheck = millis();
+  if (!sdReady) {
+    mountQueue();
+    return;
+  }
+  size_t size = 0;
+  if (pathState(QUEUE_DIR, size) != PATH_FOUND) sdFail("karta erişilemiyor");
+}
+
+/* Canlı örnek gittikten sonra yeterli süre kaldıysa en eski kaydı gönderir. */
+void serviceBacklog() {
+  if (backlogQuota == 0 || pendingCount == 0) return;
+  if ((int32_t)(nextSampleAt - millis()) < BACKLOG_MIN_SLACK_MS) return;
+  backlogQuota--;
+  sendHead(BACKLOG_TIMEOUT_MS, BACKLOG_HANDSHAKE_TIMEOUT_S);
 }
 #endif
 
@@ -1031,8 +1386,8 @@ void takeAndSendSample() {
   memset(&sample, 0, sizeof(sample));
 
   sampleCounter++;
-  snprintf(sample.sampleId, sizeof(sample.sampleId), "%s-%08lX-%lu", DEVICE_ID,
-           (unsigned long)bootId, (unsigned long)sampleCounter);
+  snprintf(sample.sampleId, sizeof(sample.sampleId), "%s-%08lX%08lX-%lu", DEVICE_ID,
+           (unsigned long)bootIdHigh, (unsigned long)bootIdLow, (unsigned long)sampleCounter);
 
   sample.hasTime = iso8601Utc(sample.recordedAt, sizeof(sample.recordedAt));
   sample.soilTempC = readSoilTemperatureC();
@@ -1051,6 +1406,11 @@ void takeAndSendSample() {
   // Saklanabilen örnek tek kez denenir; yeniden denemeyi kuyruk üstlenir.
   const bool canBuffer = sdReady && sample.hasTime;
   if (canBuffer) attempts = 1;
+  if (!sdReady || pendingCount == 0) {
+    stalledCycles = 0;
+  } else if (stalledCycles < 255) {
+    stalledCycles++;
+  }
 
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("[POST] WiFi yok.");
@@ -1062,6 +1422,7 @@ void takeAndSendSample() {
     keepUnsentSample(sample);
     return;
   }
+  if (canBuffer && replayFirst(sample)) return;
 #else
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("[POST] WiFi yok; örnek yalnızca seri porta yazıldı.");
@@ -1075,10 +1436,21 @@ void takeAndSendSample() {
   const int status =
       postPayload(body, attempts, HTTP_ATTEMPT_TIMEOUT_MS, HTTP_HANDSHAKE_TIMEOUT_S);
 
+  if (status == POST_RATE_LIMITED) {
+#if USE_SD_CARD
+    keepUnsentSample(sample);
+#else
+    lostCount++;
+    Serial.printf("[POST] örnek atlandı (toplam %lu).\n", (unsigned long)lostCount);
+#endif
+    return;
+  }
+
   if (isSuccess(status)) {
     postFailed = false;
 #if USE_SD_CARD
     liveBackoff.delayMs = 0;
+    noteAccepted();
     backlogQuota = BACKLOG_MAX_PER_CYCLE;
 #endif
     Serial.println("[POST] tamam.");
@@ -1086,6 +1458,7 @@ void takeAndSendSample() {
     postFailed = true;
 #if USE_SD_CARD
     if (isPermanentRejection(status)) {
+      liveBackoff.delayMs = 0;
       if (!sdReady || !storeRejected(status, buildPayload(sample, false))) lostCount++;
     } else {
       backoffFail(liveBackoff, status);
@@ -1163,13 +1536,17 @@ void setup() {
   Serial.printf("[DEPO] seviye anahtarı GPIO %d üzerinde.\n", PIN_TANK_LEVEL);
 #endif
 
-  bootId = esp_random();
-  Serial.printf("[BOOT] bootId=%08lX\n", (unsigned long)bootId);
-
   WiFi.mode(WIFI_STA);
   WiFi.persistent(false);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  // esp_random() ancak radyo açıkken gerçek rastgele sayı üretir. Tekrarlanan
+  // bir kimlik, yeni örneklerin sunucuda yinelenen sayılmasına yol açardı.
+  bootIdHigh = esp_random();
+  bootIdLow = esp_random();
+  Serial.printf("[BOOT] bootId=%08lX%08lX\n", (unsigned long)bootIdHigh,
+                (unsigned long)bootIdLow);
 
   Serial.print("[WiFi] bağlanıyorum");
   uint32_t wifiStartedAt = millis();
@@ -1206,12 +1583,14 @@ void loop() {
     nextSampleAt += SAMPLE_INTERVAL_MS;
     takeAndSendSample();
     // HTTP gecikmesi aralığı kaçırdıysa örnekleri üst üste göndermemek için sıfırla.
-    if ((int32_t)(millis() - nextSampleAt) > 0) {
+    // Kısa gecikmede (SAMPLE_CATCH_UP_MS) ritim korunur, ölçüm atlanmaz.
+    if ((int32_t)(millis() - nextSampleAt) > SAMPLE_CATCH_UP_MS) {
       nextSampleAt = millis() + SAMPLE_INTERVAL_MS;
     }
   }
 
 #if USE_SD_CARD
+  serviceCard();
   serviceBacklog();
 #endif
 
