@@ -64,6 +64,23 @@ export function FlaskIcon(props: IconProps) {
   );
 }
 
+export function DropIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 3.5c3.2 3.7 5.5 6.8 5.5 10a5.5 5.5 0 0 1-11 0c0-3.2 2.3-6.3 5.5-10z" />
+    </svg>
+  );
+}
+
+export function ChartIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 4v16h16" />
+      <path d="M8 15l3.5-4 3 2.5L19 8" />
+    </svg>
+  );
+}
+
 export function LockIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

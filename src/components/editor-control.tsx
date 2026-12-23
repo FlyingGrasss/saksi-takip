@@ -9,7 +9,7 @@ const controlClass =
   "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink transition-colors hover:border-[#a1a1aa] disabled:opacity-60";
 
 // Icon only where the header is tight: phones, and tablets that also show the nav.
-const labelClass = "hidden sm:inline md:hidden lg:inline";
+const labelClass = "hidden sm:inline lg:hidden xl:inline";
 
 export function EditorControl({ csrfToken }: { csrfToken: string | null }) {
   const pathname = usePathname();
