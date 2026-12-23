@@ -49,6 +49,8 @@ enum AssetMime {
 enum CreateReceiptKind {
   LAB_RESULT
   WEIGHT_ENTRY
+  WATERING
+  PUMP_CALIBRATION
 }
 
 /// One experiment pot. `id` is the fixed electrode channel (1..6), `number` is the label.
@@ -69,6 +71,7 @@ model Pot {
   updatedAt              DateTime       @default(now()) @updatedAt @db.Timestamptz(3)
 
   weightEntries WeightEntry[]
+  waterings     Watering[]
   labResults    LabResult[]
   asset         ExperimentAsset?
 
@@ -152,6 +155,64 @@ model ExperimentCreateReceipt {
   createdAt     DateTime          @default(now()) @db.Timestamptz(3)
 
   @@map("experiment_create_receipts")
+}
+
+/// One watering that already happened; nothing here can start the pump. Weights
+/// are snapshots, so later weigh-in corrections do not rewrite it. `id` is the
+/// client operation id.
+model Watering {
+  id                String   @id @db.Uuid
+  potId             Int      @db.SmallInt
+  wateredAt         DateTime @db.Timestamptz(3)
+  /// Water really given, not the calculated deficit.
+  actualMl          Decimal  @db.Decimal(9, 2)
+  pumpSeconds       Decimal? @db.Decimal(8, 2)
+  beforeWeightG     Decimal? @db.Decimal(9, 2)
+  afterWeightG      Decimal? @db.Decimal(9, 2)
+  /// Measured by hand in this pot; never copied from the shared sensor.
+  beforeMoisturePct Decimal? @db.Decimal(5, 2)
+  afterMoisturePct  Decimal? @db.Decimal(5, 2)
+  wateredBy         String   @db.VarChar(80)
+  note              String?  @db.VarChar(500)
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  pot Pot @relation(fields: [potId], references: [id], onDelete: Restrict)
+
+  @@index([potId, wateredAt(sort: Desc), id(sort: Desc)])
+  @@index([wateredAt(sort: Desc), id(sort: Desc)])
+  @@map("waterings")
+}
+
+/// One pump flow trial: how much water came out in how many seconds.
+model PumpCalibration {
+  id          String   @id @db.Uuid
+  measuredAt  DateTime @db.Timestamptz(3)
+  seconds     Decimal  @db.Decimal(8, 2)
+  milliliters Decimal  @db.Decimal(9, 2)
+  measuredBy  String   @db.VarChar(80)
+  note        String?  @db.VarChar(500)
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([measuredAt(sort: Desc), id(sort: Desc)])
+  @@map("pump_calibrations")
+}
+
+/// Latest state reported by a device. Null means the part is not fitted or unknown.
+model DeviceStatus {
+  deviceId       String   @id @db.VarChar(64)
+  /// Server arrival time; stored samples can carry a much older `recordedAt`.
+  lastSeenAt     DateTime @db.Timestamptz(3)
+  wifiRssi       Int?     @db.SmallInt
+  sdOk           Boolean?
+  tankOk         Boolean?
+  uptimeSeconds  Int?
+  pendingSamples Int?
+
+  @@map("device_status")
 }
 
 /// Fixed-window counter for editor logins; written through raw SQL.
