@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+
+// Node strips the types itself, but app code imports siblings without ".ts".
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const isBareSibling = /^\.\/[\w-]+$/.test(specifier) && context.parentURL?.endsWith(".ts");
+    return nextResolve(isBareSibling ? `${specifier}.ts` : specifier, context);
+  },
+});
+
+const lab = await import("../src/lib/experiment/lab.ts");
+const { LAB_PARAMETERS, labCreateSchema } = await import("../src/lib/experiment/contracts.ts");
+
+const ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const id = (last) => ID.slice(0, -1) + last;
+
+const row = (change = {}) => ({
+  id: ID,
+  potId: 2,
+  laboratoryName: "Toprak Lab",
+  analysisDate: new Date("2026-03-04T00:00:00.000Z"),
+  version: 3,
+  createdAt: new Date("2026-03-05T10:00:00.000Z"),
+  updatedAt: new Date("2026-03-06T10:00:00.000Z"),
+  parameters: [],
+  asset: null,
+  ...change,
+});
+
+const stored = (change) => ({
+  key: "ph",
+  customLabel: null,
+  numericValue: null,
+  textValue: null,
+  unit: null,
+  method: "Saturasyon",
+  ...change,
+});
+
+/** A valid form with the given parameter changes, keyed by parameter. */
+function filled(changes = {}, extra = []) {
+  const state = lab.labFormState(null);
+  return {
+    sample: "2",
+    laboratoryName: "Toprak Lab",
+    analysisDate: "2026-03-04",
+    parameters: [
+      ...state.parameters.map((item) =>
+        changes[item.key] ? { ...item, method: "M", ...changes[item.key] } : item,
+      ),
+      ...extra,
+    ],
+  };
+}
+
+test("DTO mapping uses plain decimals, ISO dates and no asset bytes", () => {
+  const tiny = { toFixed: () => "0.00000001", toString: () => "1e-8" };
+  const dto = lab.toLabResultDto(
+    row({
+      parameters: [stored({ numericValue: tiny, unit: "pH" })],
+      asset: { id: id("9"), mime: "PDF", bytes: new Uint8Array(3) },
+    }),
+  );
+  assert.equal(dto.parameters[0].numericValue, "0.00000001");
+  assert.equal(dto.analysisDate, "2026-03-04");
+  assert.equal(dto.updatedAt, "2026-03-06T10:00:00.000Z");
+  assert.deepEqual(dto.asset, { id: id("9"), mime: "PDF" });
+});
+
+test("cursor round-trips and malformed cursors mean the first page", () => {
+  const cursor = { analysisDate: "2026-03-04", id: ID };
+  assert.deepEqual(lab.parseCursor(lab.formatCursor(cursor)), cursor);
+  const rejected = [undefined, "", ["a"], ID, `2026-02-30_${ID}`, `2026-03-04_${ID}x`, "2026-03-04_1"];
+  for (const value of rejected) assert.equal(lab.parseCursor(value), null, String(value));
+});
+
+test("a page has a next cursor only when an extra row exists", () => {
+  const rows = ["3", "2", "1"].map((last) => lab.toLabResultDto(row({ id: id(last) })));
+  const first = lab.toLabPage(rows, 2);
+  assert.deepEqual(first.items.map((item) => item.id), [id("3"), id("2")]);
+  assert.equal(first.nextCursor, `2026-03-04_${id("2")}`);
+  assert.equal(lab.toLabPage(rows, 3).nextCursor, null);
+  assert.deepEqual(lab.toLabPage([], 3), { items: [], nextCursor: null });
+});
+
+test("list filter keeps the common sample apart from all samples", () => {
+  assert.deepEqual(lab.labListWhere(null, null), {});
+  assert.deepEqual(lab.labListWhere("common", null), { potId: null });
+  const analysisDate = new Date("2026-03-04T00:00:00.000Z");
+  assert.deepEqual(lab.labListWhere("4", { analysisDate: "2026-03-04", id: ID }), {
+    potId: 4,
+    OR: [{ analysisDate: { lt: analysisDate } }, { analysisDate, id: { lt: ID } }],
+  });
+  assert.equal(lab.parseSample("7"), null);
+  assert.equal(lab.sampleOf(null), "common");
+  assert.equal(lab.labListHref("common", "x"), "/lab-results?sample=common&after=x");
+});
+
+test("tables list every standard parameter and append custom ones", () => {
+  const groups = lab.labTableGroups([
+    stored({ numericValue: "7.25", unit: "pH" }),
+    stored({ key: "custom:b", customLabel: "Bor", textValue: "<0,5" }),
+  ]);
+  const rows = groups.flatMap((group) => group.rows);
+  assert.equal(rows.length, LAB_PARAMETERS.length + 1);
+  assert.equal(rows.find((item) => item.key === "ph").measured.value, "7,25");
+  assert.equal(rows.find((item) => item.key === "ec").measured, null);
+  assert.deepEqual(groups.at(-1).rows.map((item) => item.label), ["Bor"]);
+});
+
+test("form values become a payload the server schema accepts", () => {
+  const custom = { ...lab.newCustomParameter("ICP"), label: "Bor", value: "-1,5", unit: "mg/kg" };
+  const state = filled(
+    { ph: { value: " 7,25 " }, p: { value: "<0,5" }, texture_class: { value: "Killi tın" } },
+    [custom, lab.newCustomParameter("M")],
+  );
+  const { fields, errors } = lab.validateLabForm(state, false);
+  assert.deepEqual(errors, {});
+
+  const parsed = labCreateSchema.parse({ id: ID, ...fields });
+  assert.equal(parsed.potId, 2);
+  assert.deepEqual(
+    parsed.parameters.map((item) => [item.key, item.numericValue, item.textValue]),
+    [
+      ["ph", "7.25", null],
+      ["p", null, "<0,5"],
+      ["texture_class", null, "Killi tın"],
+      [custom.key, "-1.5", null],
+    ],
+  );
+  assert.equal(parsed.parameters.at(-1).customLabel, "Bor");
+});
+
+test("mistyped numbers are reported instead of stored as text", () => {
+  for (const value of ["7,2o", "1.234,5", "1 234", "-3", ","]) {
+    const { errors } = lab.validateLabForm(filled({ ec: { value } }), false);
+    assert.ok(errors["ec.value"], value);
+  }
+});
+
+test("errors land on the form field they belong to", () => {
+  const custom = { ...lab.newCustomParameter(), value: "5", unit: "mg", method: "M" };
+  const nameless = lab.validateLabForm(filled({}, [custom]), false);
+  assert.ok(nameless.errors[`${custom.key}.label`]);
+
+  const noMethod = lab.validateLabForm(filled({ k: { value: "5", method: "" } }), false);
+  assert.ok(noMethod.errors["k.method"]);
+
+  const named = { ...lab.newCustomParameter("M"), label: "Bor" };
+  assert.ok(lab.validateLabForm(filled({}, [named]), false).errors[`${named.key}.value`]);
+
+  const blank = lab.validateLabForm(lab.labFormState(null), true).errors;
+  assert.deepEqual(Object.keys(blank).sort(), ["analysisDate", "laboratoryName", "sample"]);
+
+  assert.deepEqual(lab.toFormErrors({ "parameters.9.unit": "x", file: "y" }, []), {
+    form: "x",
+    file: "y",
+  });
+});
+
+test("a result needs a parameter or a PDF", () => {
+  assert.equal(lab.validateLabForm(filled(), false).errors.form, lab.EMPTY_LAB_MESSAGE);
+  assert.deepEqual(lab.validateLabForm(filled(), true).errors, {});
+});
+
+test("untouched measurements keep their stored type and exact value", () => {
+  const dto = lab.toLabResultDto(
+    row({
+      parameters: [
+        stored({ textValue: "07", unit: "pH" }),
+        stored({ key: "ec", numericValue: { toFixed: () => "0.00000001" }, unit: "dS/m" }),
+        stored({ key: "p", textValue: "5-10", unit: "mg/kg" }),
+        stored({ key: "custom:b", customLabel: "Bor", textValue: "1,50" }),
+      ],
+    }),
+  );
+  const parse = (state) => {
+    const { fields, errors } = lab.validateLabForm(state, false);
+    assert.deepEqual(errors, {});
+    return labCreateSchema.parse({ id: ID, ...fields }).parameters;
+  };
+  const state = lab.labFormState(dto);
+  const change = (key, values) => ({
+    ...state,
+    parameters: state.parameters.map((item) => (item.key === key ? { ...item, ...values } : item)),
+  });
+
+  assert.deepEqual(parse({ ...state, laboratoryName: "Yeni Lab" }), dto.parameters);
+  // A new method leaves the value alone; a new value is read again.
+  const method = parse(change("ph", { method: "1:2,5" }))[0];
+  assert.deepEqual([method.textValue, method.numericValue], ["07", null]);
+  const value = parse(change("ph", { value: "7,4" }))[0];
+  assert.deepEqual([value.textValue, value.numericValue], [null, "7.4"]);
+});
+
+test("labels use the editable pot number while keys stay fixed ids", () => {
+  const labels = lab.sampleLabels([
+    { id: 2, number: 17, name: null },
+    { id: 1, number: 4, name: "Fesleğen" },
+  ]);
+  assert.equal(labels["2"], "Saksı 17");
+  assert.equal(labels["1"], "Saksı 4 · Fesleğen");
+  assert.equal(labels["3"], "Elektrot kanalı 3");
+  assert.equal(labels.common, "Ortak numune");
+});
+
+test("only network errors and server failures leave a save unknown", () => {
+  const outcome = (status, code = "x") => lab.failureOutcome({ status, code });
+  for (const status of [0, 500, 502, 503, 504]) assert.equal(outcome(status), "unknown");
+  for (const status of [400, 409, 413, 415, 422]) assert.equal(outcome(status), "rejected");
+  for (const status of [401, 403, 429]) assert.equal(outcome(status), "blocked");
+  assert.equal(outcome(503, "editor_unavailable"), "blocked");
+});
+
+test("editing round-trips stored values, units and custom keys", () => {
+  const dto = lab.toLabResultDto(
+    row({
+      potId: null,
+      parameters: [
+        stored({ key: "ec", numericValue: { toFixed: () => "0.5" }, unit: "mS/cm" }),
+        stored({ key: "custom:old", customLabel: "Bor", textValue: "eser" }),
+      ],
+    }),
+  );
+  const state = lab.labFormState(dto);
+  assert.equal(state.sample, "common");
+  assert.equal(state.parameters.find((item) => item.key === "ec").value, "0,5");
+
+  const { fields, errors } = lab.validateLabForm(state, false);
+  assert.deepEqual(errors, {});
+  const parsed = labCreateSchema.parse({ id: ID, ...fields });
+  assert.equal(parsed.potId, null);
+  assert.deepEqual(parsed.parameters, dto.parameters);
+});
