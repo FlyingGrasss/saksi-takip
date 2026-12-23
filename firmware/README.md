@@ -9,6 +9,15 @@ gönderilir.
 - `saksi_takip/secrets.example.h` — WiFi ve token örneği
 - `saksi_takip/.gitignore` — gerçek `secrets.h` dosyasını korur
 
+> **Önce sunucu, sonra firmware.** Bu sürüm gövdeye `status` alanını ekler.
+> Bu alanı tanımayan eski sunucu, bilinmeyen alan yüzünden her örneği
+> `HTTP 400` ile reddeder ve ölçüm kaydedilmez. Sunucunun `status` destekli
+> sürümü yayına alınmadan bu firmware'i karta **yüklemeyin**.
+
+> **Pompa:** Bu firmware pompayı çalıştırmaz ve zamanlamaz. Pompa yalnızca
+> kendi fiziksel düğmesiyle başlar. Sunucu yanıtının gövdesi yalnızca seri
+> porta yazılır, komut olarak yorumlanmaz.
+
 ## 1. Malzeme listesi
 
 | Adet | Malzeme | Not |
@@ -23,6 +32,8 @@ gönderilir.
 | 2 | Adafruit ADS1115 16-bit ADC modülü | Biri 0x48, diğeri 0x49 adresinde |
 | 6 | Bakır + çinko elektrot çifti | Her saksıya bir çift |
 | 1 | Deneysel devre tahtası / lehimli kart | I2C ve ortak toprak bağlantıları |
+| 1 | microSD kart modülü (SPI) + FAT32 kart | İsteğe bağlı; `USE_SD_CARD 1` |
+| 1 | Şamandıralı su seviye anahtarı | İsteğe bağlı; kuru kontak, `USE_TANK_SENSOR 1` |
 | — | Jumper kablo, 3.3 V ve GND dağıtımı | Kısa kablolar gürültüyü azaltır |
 
 > Altı elektrotun yanında toprak nemi de analog okunacaksa **ADS1115
@@ -113,6 +124,41 @@ Her kanaldan **8 örnek** alınır; en küçük ve en büyük örnek atılır, k
 **6 örneğin ortalaması** alınır. Bu "kırpılmış ortalama" tek bir sıçramanın
 sonucu bozmasını engeller. Değer 0.1 mV'a yuvarlanır.
 
+### 2.4 İsteğe bağlı parçalar
+
+İki parça da varsayılan olarak **kapalıdır**. Parçayı taktıktan sonra
+`saksi_takip.ino` içindeki ilgili değeri `1` yapıp yeniden yükleyin.
+
+| Ayar | Varsayılan | Anlamı |
+| --- | --- | --- |
+| `USE_SD_CARD` | `0` | `1`: gönderilemeyen örnekler kartta saklanır |
+| `USE_TANK_SENSOR` | `0` | `1`: su deposu seviye anahtarı okunur |
+| `PIN_TANK_LEVEL` | `26` | Seviye anahtarının pini |
+| `TANK_OK_LEVEL` | `LOW` | Depoda **yeterli su varken** okunan seviye |
+| `TANK_PIN_MODE` | `INPUT_PULLUP` | Harici direnç gerekmez |
+| `TANK_DEBOUNCE_MS` | `1000` | Seviye bu süre sabit kalınca kabul edilir |
+
+| Bileşen | Bileşen pini | ESP32 pini | Not |
+| --- | --- | --- | --- |
+| SD modülü | VCC / GND | 3.3 V / GND | Modül yalnızca 5 V kabul ediyorsa 5 V verin; sinyaller 3.3 V kalmalı |
+| SD modülü | SCK | GPIO 18 | VSPI saat |
+| SD modülü | MISO | GPIO 19 | VSPI veri (karttan) |
+| SD modülü | MOSI | GPIO 23 | VSPI veri (karta) |
+| SD modülü | CS | GPIO 25 | 3.3 V'a 10 kΩ pull-up önerilir |
+| Seviye anahtarı | 1. uç | GPIO 26 | Dahili pull-up |
+| Seviye anahtarı | 2. uç | GND | Pine 5 V veya pompa gerilimi vermeyin |
+
+**Neden bu pinler?** 18, 19 ve 23 donanımsal SPI pinleridir. Alışılmış CS pini
+GPIO 5 bir açılış (strapping) pinidir; 0, 2, 12 ve 15 de öyledir. GPIO 6–11
+karttaki flash belleğe, 16–17 bazı kartlarda PSRAM'e bağlıdır. 25 ve 26 bu
+listelerin dışındadır ve her iki elektrot modunda da boştur.
+
+**Anahtar yönü:** Varsayılan ayarda anahtar su varken GND'ye **kapanmalıdır**.
+Böylece kopan kablo "su düşük" olarak görünür, sorun gizlenmez. Tersi çalışan
+anahtarda `TANK_OK_LEVEL` değerini `HIGH` yapın; bu durumda kopan kablo "su
+yeterli" gibi okunur. Firmware kopuk kabloyu su seviyesinden ayırt edemez;
+anahtar takılı değilse `USE_TANK_SENSOR` değerini `0` bırakın.
+
 ## 3. Arduino IDE ile yükleme
 
 1. **Arduino IDE 2.x** kurun.
@@ -128,6 +174,7 @@ sonucu bozmasını engeller. Değer 0.1 mV'a yuvarlanır.
      Sensor** da kurulur
    - **Adafruit ADS1X15** (Adafruit) — bağımlılığı **Adafruit BusIO**
      otomatik kurulur
+   - **SD** ve **SPI** ayrıca kurulmaz; esp32 paketinin içindedir
 5. `secrets.example.h` dosyasını `secrets.h` olarak kopyalayın:
 
    Windows PowerShell:
@@ -280,7 +327,14 @@ Gönderilen gövde tam olarak şu anahtarları taşır:
   "soilMoisture": 48.2,
   "airTempC": 23.1,
   "airHumidity": 51.0,
-  "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3]
+  "electrodeMv": [641.2, 522.8, 705.4, 498.1, 612.0, 570.3],
+  "status": {
+    "wifiRssi": -61,
+    "sdOk": null,
+    "tankOk": null,
+    "uptimeSeconds": 3600,
+    "pendingSamples": 0
+  }
 }
 ```
 
@@ -288,6 +342,52 @@ Gönderilen gövde tam olarak şu anahtarları taşır:
 `null`, `electrodeMv` ise her zaman altı sayıdır. `sampleId` her açılışta
 `esp_random()` ile üretilen boot kimliği ve artan sayaçtan oluşur; sunucu
 aynı `sampleId`'yi ikinci kez kaydetmez.
+
+### 7.1 `status` alanları
+
+| Alan | Değer | Anlamı |
+| --- | --- | --- |
+| `wifiRssi` | tam sayı (dBm) veya `null` | Sinyal gücü; okunamazsa `null` |
+| `sdOk` | `true` / `false` / `null` | `true`: kart çalışıyor. `false`: bu açılışta çalışan kart hata verdi veya çıkarıldı. `null`: `USE_SD_CARD 0` ya da kart hiç bulunamadı |
+| `tankOk` | `true` / `false` / `null` | `true`: su yeterli. `false`: su düşük. `null`: `USE_TANK_SENSOR 0` ya da henüz kararlı okuma yok |
+| `uptimeSeconds` | tam sayı | Son açılıştan beri geçen saniye |
+| `pendingSamples` | tam sayı | Kartta gönderilmeyi bekleyen örnek; kart yoksa `0` |
+
+`null` "takılı değil veya okunamıyor" demektir; sağlam ya da arızalı olarak
+gösterilmemelidir. Karttan sonradan gönderilen örneklerde `status` **bulunmaz**;
+böylece eski bir durum güncel durumun yerine geçmez.
+
+### 7.2 SD kart kuyruğu (`USE_SD_CARD 1`)
+
+- **Ne saklanır:** WiFi yokken alınan ve ağ hatası, 401, 429, 5xx gibi geçici
+  hatalarla gönderilemeyen örnekler. Kuyruk yeniden başlatmada korunur.
+- **Gönderme:** En eskiden yeniye, özgün `recordedAt` ve `sampleId` ile. Kayıt
+  ancak 2xx yanıtından sonra kuyruktan düşer. Yanıt kaybolursa örnek yeniden
+  gider; sunucu aynı `sampleId`'yi ikinci kez kaydetmez.
+- **Kalıcı ret:** 400, 413 ve 422 alan örnek `/saksi/red.txt` dosyasına HTTP
+  koduyla yazılır ve kuyruğu tıkamaz. Dosya 4 MB olunca `red.old` adını alır,
+  önceki `red.old` silinir. Bu dosyalar otomatik olarak yeniden gönderilmez.
+- **Saat yoksa:** Örnek saklanmaz, çünkü sunucu ona varış zamanını yazardı.
+  Seri portta sayısı görünür. Uzun internet kesintisinde kart yeniden
+  başlarsa NTP oturana kadar alınan örnekler bu yüzden kaybolur.
+- **Bekleme:** Hatadan sonra 10 s, 20 s, 40 s… en fazla 120 s beklenir; 401 ve
+  429'da en az 60 s. Canlı gönderim beklerken örnekler doğrudan karta yazılır,
+  5 saniyelik ölçüm sürer.
+- **Hız:** 5 s'lik döngüde en fazla bir eski örnek gönderilir ve son 60
+  saniyede 24 istek aşılmaz (sunucu sınırı 30). Bir saatlik kesinti yaklaşık
+  bir saatte erir. Sıradaki ölçüme 2 saniyeden az kaldıysa eski örnek
+  gönderilmez; bağlantı sürekli çok yavaşsa kuyruk erimez.
+- **Gecikme sınırı:** Gönderim aynı döngüde yapılır. Takılan tek bir eski örnek
+  isteği sıradaki ölçümü birkaç saniye geciktirebilir; ardından bekleme başlar.
+- **Boyut:** En fazla 120960 örnek (5 s aralıkla 7 gün, yaklaşık 62 MB).
+  Dolunca eski örnekler korunur, yeniler saklanmaz ve seri portta sayılır.
+- **Elektrik kesintisi:** Her kayıt 512 bayttır ve CRC32 taşır. Yarım kalan
+  kayıt açılışta fark edilip atlanır; önceki kayıtlar etkilenmez.
+- **Kart sorunu:** Kart 60 saniyede bir denetlenir ve çıkarılıp takılırsa
+  yeniden bağlanır. Kart çalışmazken firmware kartsız sürüm gibi davranır.
+
+Kartı FAT32 biçimlendirin ve yalnızca cihaz kapalıyken çıkarın.
+`/saksi` klasöründeki `q*.dat` ve `ack.log` dosyalarını elle değiştirmeyin.
 
 Terminalden hızlı deneme:
 
