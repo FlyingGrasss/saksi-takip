@@ -56,6 +56,8 @@ export type Comparison = {
   overlapping: number;
   /** Skipped: no readings on at least one side. */
   withoutReadings: number;
+  /** Skipped: the window after the watering has not ended yet. */
+  unfinished: number;
 };
 
 export type Waterings =
@@ -244,9 +246,9 @@ async function readWaterings(from: number, to: number): Promise<Waterings> {
   try {
     // Unread older waterings could overlap the oldest ones that were read.
     const start = truncated ? Math.max(from, events[events.length - 1].at + margin + 1) : from;
-    const { selected, overlapping } = selectWaterings(events, start, to);
+    const { selected, ...skipped } = selectWaterings(events, start, to, Date.now());
     const means = await readWindowMeans(wateringWindows(selected));
-    const comparison = { ...compareWaterings(selected, means), overlapping };
+    const comparison = { ...compareWaterings(selected, means), ...skipped };
     return { status: "ready", events, truncated, comparison };
   } catch (error) {
     logFailure("watering voltages", error);

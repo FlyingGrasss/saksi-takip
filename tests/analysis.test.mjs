@@ -290,18 +290,27 @@ test("waterings with a close neighbour or outside the range are not selected", (
     water("e", 3, 4 * HOUR),
     water("f", 3, 4 * HOUR + 20 * MINUTE),
   ];
-  const { selected, overlapping } = selectWaterings(events, base, base + 4 * HOUR + 1);
+  const { selected, overlapping } = selectWaterings(events, base, base + 4 * HOUR + 1, base + DAY);
   assert.deepEqual(selected.map(({ id }) => id), ["c", "d"]);
   assert.equal(overlapping, 3);
   // Two records at one instant exclude each other; the end of the range is open.
-  assert.deepEqual(selectWaterings([water("a", 1, 0), water("b", 1, 0)], base, base + 1), {
+  assert.deepEqual(selectWaterings([water("a", 1, 0), water("b", 1, 0)], base, base + 1, base + DAY), {
     selected: [],
     overlapping: 2,
+    unfinished: 0,
   });
-  assert.deepEqual(selectWaterings([water("a", 1, 0)], base - 1, base), {
+  assert.deepEqual(selectWaterings([water("a", 1, 0)], base - 1, base, base + DAY), {
     selected: [],
     overlapping: 0,
+    unfinished: 0,
   });
+});
+
+test("a watering is compared only once its later window has ended", () => {
+  const events = [water("a", 1, 0)];
+  const at = (now) => selectWaterings(events, base, base + HOUR, now);
+  assert.deepEqual(at(base + 30 * MINUTE - 1), { selected: [], overlapping: 0, unfinished: 1 });
+  assert.deepEqual(at(base + 30 * MINUTE), { selected: events, overlapping: 0, unfinished: 0 });
 });
 
 test("watering windows leave five minutes out and differences are after minus before", () => {

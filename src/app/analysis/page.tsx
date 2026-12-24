@@ -501,7 +501,7 @@ function WateringChart({
     );
   }
 
-  const { comparisons, overlapping, withoutReadings } = waterings.comparison;
+  const { comparisons, overlapping, withoutReadings, unfinished } = waterings.comparison;
   const series = channels.map(({ key, id, label, color }) => ({
     key,
     label,
@@ -527,7 +527,7 @@ function WateringChart({
       <ChartCard
         kind="event"
         title="Sulama öncesi ve sonrası gerilim"
-        description={`Her nokta bir sulamadır: sonraki ${WATERING_WINDOW_MINUTES} dakikanın ortalama gerilimi eksi önceki ${WATERING_WINDOW_MINUTES} dakikanınki. Sulamaya ${WATERING_GAP_MINUTES} dakikadan yakın ölçümler iki tarafta da kullanılmadı. Atlanan sulamalar: aynı saksının yakın başka sulaması olan ${overlapping}, bir tarafında ölçüm olmayan ${withoutReadings}. Fark, nedenin sulama olduğunu göstermez.`}
+        description={`Her nokta bir sulamadır: sonraki ${WATERING_WINDOW_MINUTES} dakikanın ortalama gerilimi eksi önceki ${WATERING_WINDOW_MINUTES} dakikanınki. Sulamaya ${WATERING_GAP_MINUTES} dakikadan yakın ölçümler iki tarafta da kullanılmadı. Atlanan sulamalar: aynı saksının yakın başka sulaması olan ${overlapping}, bir tarafında ölçüm olmayan ${withoutReadings}, üzerinden henüz ${WATERING_WINDOW_MINUTES} dakika geçmeyen ${unfinished}. Fark, nedenin sulama olduğunu göstermez.`}
         summaryTitle="Sulama sonrası ve öncesi gerilim farkı, mV"
         series={series}
         xLabel="Zaman (İstanbul)"
@@ -539,7 +539,7 @@ function WateringChart({
         periodText={shared.periodText}
         source={shared.source}
         emptyText={
-          overlapping + withoutReadings > 0
+          overlapping + withoutReadings + unfinished > 0
             ? "Seçilen aralıktaki sulamaların hiçbiri karşılaştırmaya uygun değil."
             : "Seçilen aralıkta sulama kaydı yok."
         }

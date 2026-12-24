@@ -11,12 +11,18 @@ export type WateringEvent = { id: string; potId: number; at: number };
 /**
  * Waterings with from <= at < to whose windows are free of another watering of
  * the same pot. `events` should reach one window beyond the range on both sides.
+ * One whose later window has not ended by `now` waits: its average would change.
  */
-export function selectWaterings(events: readonly WateringEvent[], from: number, to: number) {
+export function selectWaterings(
+  events: readonly WateringEvent[],
+  from: number,
+  to: number,
+  now: number,
+) {
   const inRange = events
     .filter(({ at }) => at >= from && at < to)
     .sort((a, b) => a.at - b.at || a.potId - b.potId);
-  const selected = inRange.filter(
+  const separate = inRange.filter(
     (event) =>
       !events.some(
         (other) =>
@@ -25,7 +31,12 @@ export function selectWaterings(events: readonly WateringEvent[], from: number, 
           Math.abs(other.at - event.at) <= WATERING_WINDOW_MINUTES * MINUTE,
       ),
   );
-  return { selected, overlapping: inRange.length - selected.length };
+  const selected = separate.filter(({ at }) => at + WATERING_WINDOW_MINUTES * MINUTE <= now);
+  return {
+    selected,
+    overlapping: inRange.length - separate.length,
+    unfinished: separate.length - selected.length,
+  };
 }
 
 /** Two windows per watering: before, then after. */
