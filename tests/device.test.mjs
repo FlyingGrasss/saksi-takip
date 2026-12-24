@@ -225,6 +225,19 @@ test("a reading that cannot be stored is still an error", async () => {
   assert.equal(db.status, null);
 });
 
+test("a server that cannot store the reading never answers as if it did", async () => {
+  assert.equal((await send({ deviceId: "other" })).code, 409);
+  const url = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  try {
+    const { code, body } = await send({ sampleId: "a" });
+    assert.deepEqual([code, body.code], [503, "storage_unavailable"]);
+  } finally {
+    process.env.DATABASE_URL = url;
+  }
+  assert.equal(db.readings.length, 0);
+});
+
 test("a duplicate sample still updates the last contact", async (t) => {
   await send({ sampleId: "a", status: STATUS });
   t.mock.timers.setTime(clock + 5_000);

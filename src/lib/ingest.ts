@@ -191,12 +191,14 @@ export async function handleIngest(request: Request): Promise<Response> {
     return jsonError(
       "device_mismatch",
       "This server is configured for a different deviceId.",
-      400,
+      // Not 400, which the device takes as a bad reading and never resends.
+      409,
     );
   }
 
   if (!hasDatabase()) {
-    return jsonResponse({ ok: true, stored: false, mode: "demo" });
+    // Not a 2xx: the device would count the reading as saved and drop it.
+    return jsonError("storage_unavailable", "This server has no database.", 503);
   }
 
   const deviceId = configuredDeviceId;

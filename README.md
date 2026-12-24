@@ -337,12 +337,13 @@ x-device-token: <INGEST_TOKEN>
 - `recordedAt` yoksa, `null` ise veya saat henüz eşitlenmediyse zamanı sunucu
   atar. 5 dakikadan fazla ileri bir zaman reddedilir.
 - `deviceId` gönderilirse sunucudaki `DEVICE_ID` ile aynı olmalıdır; farklı
-  değer `400 device_mismatch` döner (panel tek cihazı izler).
+  değer `409 device_mismatch` döner (panel tek cihazı izler).
 - `sampleId` cihaz başına benzersizdir; aynı kimlik tekrar gelirse kayıt
   çoğalmaz (idempotent yazma).
 - Başarılı yanıt: `2xx` (genellikle `200 {"ok":true}`).
 - `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı (dakikada 30
-  istek), `500` beklenmeyen hata.
+  istek), `500` beklenmeyen hata, `503` sunucuda token veya veritabanı ayarlı
+  değil; ölçüm kaydedilmez.
 
 İsteğe bağlı `status` nesnesi cihazın kendi durumunu bildirir:
 
