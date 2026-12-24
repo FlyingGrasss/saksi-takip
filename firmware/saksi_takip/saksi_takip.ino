@@ -249,6 +249,12 @@ bool ads1Ready = false;
 bool ads2Ready = false;
 #endif
 
+// Arduino IDE ürettiği fonksiyon bildirimlerini ilk fonksiyondan önceye koyar;
+// dönüş tipi olan enum'lar bu yüzden burada durmalıdır.
+enum PathState { PATH_ERROR, PATH_ABSENT, PATH_FOUND };
+enum HeadVerdict { HEAD_FAULT, HEAD_HELD, HEAD_ACCEPTED };
+enum RebuildResult { REBUILD_FAILED, REBUILD_AGAIN, REBUILD_DONE };
+
 struct Sample {
   char sampleId[64];
   char recordedAt[24];
@@ -812,8 +818,6 @@ bool sdFail(const char *step) {
   return false;
 }
 
-enum PathState { PATH_ERROR, PATH_ABSENT, PATH_FOUND };
-
 /*
  * SD.exists() okuma hatasında da false döner. stat() ise nedeni errno ile
  * bildirir: yalnızca ENOENT, üstelik klasör okunabiliyorsa, "yok" demektir.
@@ -1033,8 +1037,6 @@ bool settleHead() {
 #define BAD_LINE_BYTES 34
 #define BAD_MISSING 4294967295UL
 
-enum HeadVerdict { HEAD_FAULT, HEAD_HELD, HEAD_ACCEPTED };
-
 /*
  * Baştaki dosya kısa veya kayıp. Aynı durum yeterli gözlemde ve iki ayrı
  * açılışta kaydedildiyse kalıcı kabul edilir, yoksa baş bekletilir.
@@ -1134,8 +1136,6 @@ bool scanQueue(uint32_t &records, size_t &firstBytes, size_t &tailBytes) {
   closedir(dir);
   return ok;
 }
-
-enum RebuildResult { REBUILD_FAILED, REBUILD_AGAIN, REBUILD_DONE };
 
 RebuildResult rebuildFail(const char *step) {
   sdFail(step);

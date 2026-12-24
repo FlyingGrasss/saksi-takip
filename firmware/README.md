@@ -166,9 +166,9 @@ anahtar takılı değilse `USE_TANK_SENSOR` değerini `0` bırakın.
    adresini ekleyin:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. **Tools → Board → Boards Manager** içinden **esp32 by Espressif Systems**
-   paketini kurun. Kod Arduino-ESP32 2.x ve 3.x
-   düşünülerek yazıldı, ancak ikisiyle de henüz derlenmedi; ilk derlemeye
-   kadar uyumluluk **denenmemiş** sayılmalıdır.
+   paketini kurun. Kod **2.0.17** ve **3.3.13** sürümleriyle, SD kart ve su
+   deposu anahtarı açık ve kapalıyken derlendi. Gerçek kartta henüz
+   **denenmedi**; 4.x sürümü de denenmedi.
 4. **Library Manager**'dan şu kütüphaneleri kurun:
    - **OneWire** (Paul Stoffregen)
    - **DallasTemperature** (Miles Burton)
