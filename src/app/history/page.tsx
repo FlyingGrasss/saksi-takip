@@ -168,7 +168,15 @@ export default async function HistoryPage({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted">
           CSV, seçilen aralığın zaman kovalarına göre ortalamasını noktalı
-          virgülle ayrılmış olarak indirir.
+          virgülle ayrılmış olarak indirir. Ortalama alınmamış ölçümler için{" "}
+          <Link href="/reports#ham-veri" className="font-medium text-ink underline">
+            ham veri
+          </Link>
+          , dönem özeti için{" "}
+          <Link href="/reports" className="font-medium text-ink underline">
+            raporlar
+          </Link>
+          .
         </p>
         <a
           href={`/api/export?minutes=${range}`}

@@ -5,6 +5,8 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { getEditorSession } from "@/lib/editor/guard";
 import { getPotSummaries, parsePotId, safeErrorCode } from "@/lib/experiment/pots";
 import { parsePageParam } from "@/lib/experiment/weights";
+import { resolvePumpEstimate } from "@/lib/settings/pump-estimate";
+import { getExperimentSettings } from "@/lib/settings/store";
 import { resolveViewMode } from "@/lib/view-mode";
 import { getCalibrationPage, getFlowStats } from "@/lib/watering/calibrations";
 import { getDailyWater, getPotWateringTotals, getWateringPage } from "@/lib/watering/waterings";
@@ -65,16 +67,18 @@ export default async function WateringPage({
     trialPage: parsePageParam(params.deneme),
   };
 
-  const [pots, totals, flow, history, daily, trials, editor] = await Promise.all([
+  const [pots, totals, flow, settings, history, daily, trials, editor] = await Promise.all([
     load("pots", () => getPotSummaries()),
     load("totals", getPotWateringTotals),
     load("flow", getFlowStats),
+    load("settings", getExperimentSettings),
     load("history", (prisma) => getWateringPage(prisma, query.pot, query.page)),
     load("daily", (prisma) => getDailyWater(prisma, query.dayPage)),
     load("trials", (prisma) => getCalibrationPage(prisma, query.trialPage)),
     getEditorSession(),
   ]);
   const csrfToken = editor?.csrfToken ?? null;
+  const estimate = resolvePumpEstimate(settings, flow);
 
   // Without the pot rows the channel number still identifies each pot.
   const options: PotOption[] = pots.ok
@@ -93,10 +97,16 @@ export default async function WateringPage({
     <div>
       {header}
       <div className="space-y-6">
-        <NeedSection pots={pots} labels={labels} flow={flow} totals={totals} />
+        <NeedSection pots={pots} labels={labels} estimate={estimate} totals={totals} />
         <HistorySection history={history} pots={options} query={query} csrfToken={csrfToken} />
         <TotalsSection totals={totals} daily={daily} labels={labels} query={query} />
-        <CalibrationSection flow={flow} trials={trials} query={query} csrfToken={csrfToken} />
+        <CalibrationSection
+          flow={flow}
+          estimate={estimate}
+          trials={trials}
+          query={query}
+          csrfToken={csrfToken}
+        />
         <p className="text-xs text-muted">Kayıtlardaki adlar ve notlar herkese açıktır.</p>
       </div>
     </div>

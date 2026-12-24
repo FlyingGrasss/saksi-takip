@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Field, TextField, inputClass, type FieldErrors } from "@/app/pots/[id]/write-dialog";
+import { Field, TextField, type FieldErrors } from "@/app/pots/[id]/write-dialog";
+import { inputClass } from "@/components/form-classes";
 import { cn } from "@/lib/cn";
 import type { CalibrationDto } from "@/lib/watering/contracts";
 import {

@@ -3,16 +3,19 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import type { PotOption } from "@/app/watering/forms";
+import { electrodesHref } from "@/app/electrodes/forms";
+import { formatCalendarDay, type PotOption } from "@/app/watering/forms";
 import { MultiLineChart } from "@/components/chart";
 import { ArrowLeftIcon } from "@/components/icons";
 import { RangeTabs, parseRangeMinutes } from "@/components/range-tabs";
-import { Card, EmptyState, PageHeader, Pill, Stat } from "@/components/ui";
+import { Card, EmptyState, PageHeader, Stat } from "@/components/ui";
 import {
   RANGE_OPTIONS,
   formatDateTime,
   formatMv,
 } from "@/lib/format";
+import { ELECTRODE_POSITIONS } from "@/lib/electrodes/contracts";
+import { listElectrodes } from "@/lib/electrodes/electrodes";
 import { getEditorSession } from "@/lib/editor/guard";
 import { getPot, safeErrorCode } from "@/lib/experiment/pots";
 import { getWeightPage, parsePageParam } from "@/lib/experiment/weights";
@@ -20,7 +23,6 @@ import { potByIndex } from "@/lib/pots";
 import { getSnapshot } from "@/lib/readings";
 import type { RangeMinutes, Snapshot } from "@/lib/types";
 import { resolveViewMode } from "@/lib/view-mode";
-import { STATUS_LABELS, potStatus } from "@/lib/thresholds";
 import { getPotWateringTotals, getWateringPage } from "@/lib/watering/waterings";
 import {
   ProfileSection,
@@ -162,7 +164,7 @@ async function PotContent({
 
       <div className="space-y-6">
         {live ? null : (
-          <p className="rounded-xl border border-[#dbe6f5] bg-[#f4f8fe] px-4 py-3 text-sm text-[#1e3a8a]">
+          <p className="rounded-xl border border-info-line bg-info-surface px-4 py-3 text-sm text-info">
             <span className="font-medium">Demo verisi.</span> Saksı profili, fotoğraf, tartımlar
             ve sulamalar yalnızca canlı görünümde yer alır.
           </p>
@@ -186,6 +188,21 @@ async function PotContent({
           ) : (
             <SectionError title="Saksı profili" message="Saksı profili yüklenemedi." />
           )
+        ) : null}
+
+        {live ? (
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                className="h-32 rounded-xl border border-line bg-subtle motion-safe:animate-pulse"
+              >
+                <span className="sr-only">Elektrot kayıtları yükleniyor…</span>
+              </div>
+            }
+          >
+            <CurrentElectrodes potId={id} />
+          </Suspense>
         ) : null}
 
         {weights ? (
@@ -225,6 +242,44 @@ async function PotContent({
         ) : null}
       </div>
     </>
+  );
+}
+
+/** The fitted electrodes in short; details and history are on their own page. */
+async function CurrentElectrodes({ potId }: { potId: number }) {
+  const result = await load("electrodes", async () =>
+    listElectrodes((await import("@/lib/db")).prisma, { potId, currentOnly: true }),
+  );
+  if (!result.ok) {
+    return <SectionError title="Takılı elektrotlar" message="Elektrot kayıtları yüklenemedi." />;
+  }
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
+        <h2 className="text-sm font-semibold text-ink">Takılı elektrotlar</h2>
+        <Link
+          href={electrodesHref(potId)}
+          className="inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-ink transition-colors hover:border-line-hover"
+        >
+          Ayrıntılar ve geçmiş
+        </Link>
+      </div>
+      <dl className="space-y-1.5 px-4 py-4 text-sm sm:px-5">
+        {ELECTRODE_POSITIONS.map((position) => {
+          const entry = result.data.find((item) => item.position === position);
+          return (
+            <div key={position} className="flex items-baseline justify-between gap-3">
+              <dt className="shrink-0 text-muted">{position} konumu</dt>
+              <dd className="min-w-0 text-right font-medium text-ink [overflow-wrap:anywhere]">
+                {entry
+                  ? `${entry.material} · ${formatCalendarDay(entry.fittedOn)} tarihinde takıldı`
+                  : "Takılı elektrot kaydı yok"}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </Card>
   );
 }
 
@@ -293,7 +348,6 @@ function ElectrodeSection({
       : null;
   const lowest = values.length > 0 ? Math.min(...values) : null;
   const highest = values.length > 0 ? Math.max(...values) : null;
-  const status = potStatus(pot.index, current);
 
   const times = snapshot.readings.map((reading) => reading.recordedAt);
   const series = [
@@ -368,27 +422,6 @@ function ElectrodeSection({
         </div>
       </Card>
 
-      <section className="rounded-xl border border-line bg-subtle px-4 py-4 sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ink">Beklenen bant</h2>
-          {current !== null ? (
-            <Pill tone={status === "ok" ? "ok" : "warn"}>
-              {STATUS_LABELS[status]} · {pot.band[0]}–{pot.band[1]} mV
-            </Pill>
-          ) : (
-            <Pill tone="neutral">
-              {pot.band[0]}–{pot.band[1]} mV
-            </Pill>
-          )}
-        </div>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
-          {title} için referans bant {pot.band[0]}–{pot.band[1]} mV.
-          Ölçüm bandın dışına çıkarsa bunu bir kontrol işareti olarak
-          değerlendirin: toprak kurumuş, elektrot teması gevşemiş veya
-          kablo/klips oksitlenmiş olabilir. Bantlar başlangıç değeridir; her
-          saksı için ayrı kalibrasyon gerekir.
-        </p>
-      </section>
     </div>
   );
 }

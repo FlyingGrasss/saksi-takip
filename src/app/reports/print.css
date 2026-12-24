@@ -1,0 +1,50 @@
+/*
+ * Only for a page that contains [data-report]. This is a global file because it
+ * hides the shell, and it stays loaded after leaving the page. Colours need
+ * nothing here: the tokens are always light in print.
+ */
+@media print {
+  body:has([data-report]) :is(header, nav, footer):not(main *),
+  body:has([data-report]) a[href="#main"],
+  body:has([data-report]) [data-no-print] {
+    display: none !important;
+  }
+
+  body:has([data-report]) main {
+    max-width: none;
+    padding: 0;
+  }
+
+  [data-report] section {
+    border: 0;
+    border-radius: 0;
+  }
+
+  [data-report] h2 {
+    break-after: avoid;
+  }
+
+  [data-report] [data-table] {
+    overflow: visible;
+  }
+
+  [data-report] table {
+    min-width: 0;
+    font-size: 8pt;
+  }
+
+  /* Repeats the column names on every sheet. */
+  [data-report] thead {
+    display: table-header-group;
+  }
+
+  [data-report] tr {
+    break-inside: avoid;
+  }
+
+  [data-report] :is(th, td) {
+    padding: 2pt 4pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

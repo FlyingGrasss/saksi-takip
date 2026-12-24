@@ -5,7 +5,7 @@ import { Card, LiveDot, Pill } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatRelativeSeconds } from "@/lib/format";
 import type { DeviceState } from "@/lib/types";
-import { deviceView, OFFLINE_AFTER_SECONDS, type DeviceRow, type DeviceView } from "./device";
+import { deviceView, type DeviceRow, type DeviceView } from "./device";
 import { NO_DATA } from "./helpers";
 import { useAgeSeconds } from "./use-age";
 
@@ -20,9 +20,9 @@ const CONNECTION: Record<
 
 const VALUE_TONES: Record<DeviceRow["tone"], string> = {
   neutral: "text-ink",
-  ok: "text-[#15803d]",
-  warn: "text-[#a16207]",
-  danger: "text-[#b91c1c]",
+  ok: "text-ok",
+  warn: "text-warn",
+  danger: "text-danger",
 };
 
 function Item({ label, value, tone, hint }: DeviceRow) {
@@ -49,15 +49,20 @@ export function DeviceCard({
   syncedAt,
   streamLost,
   lastReadingAt,
+  offlineAfterSeconds,
 }: {
   device: DeviceState;
   syncedAt: number;
   streamLost: boolean;
   lastReadingAt: string | null;
+  /** Null when the settings could not be read. */
+  offlineAfterSeconds: number | null;
 }) {
   const age = useAgeSeconds(device.status === "ready" ? device.lastSeenSeconds : null, syncedAt);
   const view =
-    device.status === "ready" ? deviceView(device, age ?? device.lastSeenSeconds, streamLost) : null;
+    device.status === "ready"
+      ? deviceView(device, age ?? device.lastSeenSeconds, streamLost, offlineAfterSeconds)
+      : null;
   const connection = CONNECTION[view?.connection ?? "unknown"];
 
   return (
@@ -71,11 +76,13 @@ export function DeviceCard({
       </div>
       <p className="mt-1 text-[11px] text-muted">
         {view ? `Son bağlantı: ${formatRelativeSeconds(age)} · ` : null}
-        {OFFLINE_AFTER_SECONDS / 60} dakikadan uzun süre bağlanmazsa çevrimdışı sayılır.
+        {offlineAfterSeconds === null
+          ? "Çevrimdışı sayılma süresi yüklenemedi."
+          : `${offlineAfterSeconds} saniyeden uzun süre bağlanmazsa çevrimdışı sayılır.`}
       </p>
 
       {device.status === "error" ? (
-        <p role="alert" className="mt-3 flex items-start gap-2 text-xs text-[#b91c1c]">
+        <p role="alert" className="mt-3 flex items-start gap-2 text-xs text-danger">
           <AlertIcon className="mt-0.5 size-3.5 shrink-0" />
           Cihaz durumu yüklenemedi. Ölçümler bundan etkilenmez.
         </p>

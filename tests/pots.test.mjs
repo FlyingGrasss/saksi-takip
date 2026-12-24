@@ -71,8 +71,11 @@ function weightTable(rows) {
         return 0;
       })
       .slice(skip, skip + take);
-  return {
+  const table = {
     log,
+    corrections: [],
+    $transaction: async (run) => run(table),
+    experimentCorrection: { create: async ({ data }) => table.corrections.push(data) },
     weightEntry: {
       count: async ({ where }) => rows.filter(matches(where)).length,
       findMany: async (args) => select(args),
@@ -87,6 +90,7 @@ function weightTable(rows) {
       },
     },
   };
+  return table;
 }
 
 test("the newest weight goes by measuredAt, then createdAt, then id", async () => {
@@ -138,6 +142,10 @@ test("weight changes need the right pot, weight and version", async () => {
   assert.deepEqual(table.log.map(([name, args]) => [name, args.where]), [
     ["update", { id: uuid(1), potId: 1, version: 3 }],
     ["delete", { id: uuid(1), potId: 1, version: 3 }],
+  ]);
+  assert.deepEqual(table.corrections.map(({ action, fromVersion }) => [action, fromVersion]), [
+    ["UPDATE", 3],
+    ["DELETE", 3],
   ]);
 });
 

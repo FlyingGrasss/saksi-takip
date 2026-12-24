@@ -45,7 +45,7 @@ export function InstallButton() {
         type="button"
         data-install-button
         onClick={() => void handleClick()}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink transition-colors hover:border-[#a1a1aa]"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink transition-colors hover:border-line-hover"
         aria-label="Uygulamayı telefona yükle"
       >
         <DownloadIcon className="size-4" />
@@ -89,7 +89,7 @@ export function InstallButton() {
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            className="rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-white"
+            className="rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-on-ink"
           >
             Anladım
           </button>

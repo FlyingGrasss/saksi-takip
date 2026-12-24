@@ -3,8 +3,7 @@ import { Pill } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatMv } from "@/lib/format";
 import { POTS } from "@/lib/pots";
-import { potStatus, STATUS_LABELS } from "@/lib/thresholds";
-import type { Snapshot } from "@/lib/types";
+import type { Snapshot, StampedValue } from "@/lib/types";
 import Link from "next/link";
 import { channelExtent, channelValue, finiteChannelValues, NO_DATA } from "./helpers";
 import type { PotProfile, PotProfiles } from "./profiles";
@@ -15,9 +14,9 @@ function ProfileRows({ profile }: { profile: PotProfile }) {
   const rows = [
     ["Deney grubu", profile.group],
     ["Güncel ağırlık", profile.currentWeight],
+    ["Tartım zamanı", profile.lastWeighedAt],
     ["Hedef ağırlık", profile.targetWeight],
     ["Tahmini su eksiği", profile.waterDeficit],
-    ["Son tartım", profile.lastWeighedAt],
   ] as const;
 
   return (
@@ -35,10 +34,13 @@ function ProfileRows({ profile }: { profile: PotProfile }) {
 export function PotCard({
   pot,
   snapshot,
+  lastMv,
   pots,
 }: {
   pot: Pot;
   snapshot: Snapshot;
+  /** The newest valid voltage; older than the snapshot when that has none. */
+  lastMv: StampedValue | null;
   pots: PotProfiles;
 }) {
   const { latest, readings } = snapshot;
@@ -52,13 +54,12 @@ export function PotCard({
   const values = finiteChannelValues(readings, pot.index);
   const mv = channelValue(latest, pot.index);
   const extent = channelExtent(readings, pot.index);
-  const status = mv === null ? null : potStatus(pot.index, mv);
 
   return (
     <Link
       href={`/pots/${channel}`}
       className={cn(
-        "flex min-w-0 flex-col rounded-xl border border-line bg-surface p-4 transition-colors hover:border-[#a1a1aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]",
+        "flex min-w-0 flex-col rounded-xl border border-line bg-surface p-4 transition-colors hover:border-line-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
         demo && "border-dashed",
       )}
     >
@@ -71,20 +72,15 @@ export function PotCard({
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {demo ? <Pill tone="neutral">Demo</Pill> : null}
-          {status ? (
-            <Pill tone={status === "ok" ? "ok" : "warn"}>{STATUS_LABELS[status]}</Pill>
-          ) : null}
-        </div>
+        {demo ? <Pill tone="neutral">Demo</Pill> : null}
       </div>
 
       <div className="mt-4 flex items-end justify-between gap-3">
         <p className="flex items-baseline gap-1">
           <span className="tabular text-2xl font-semibold tracking-tight text-ink">
-            {mv === null ? NO_DATA : formatMv(mv)}
+            {lastMv ? formatMv(lastMv.value) : NO_DATA}
           </span>
-          {mv === null ? null : <span className="text-xs font-medium text-muted">mV</span>}
+          {lastMv ? <span className="text-xs font-medium text-muted">mV</span> : null}
         </p>
         <Sparkline
           values={values}
@@ -94,15 +90,16 @@ export function PotCard({
         />
       </div>
 
-      {demo ? null : (
-        <p className="mt-2 text-[11px] text-muted">
-          Cihazın son ölçümü: {latest ? formatDateTime(latest.recordedAt) : NO_DATA}
+      {lastMv ? (
+        <p className="tabular mt-2 text-[11px] text-muted">
+          {mv === null ? "Şu an okunamıyor. Son geçerli değer: " : "Ölçüm: "}
+          {formatDateTime(lastMv.at)}
         </p>
-      )}
+      ) : null}
 
       {profile ? <ProfileRows profile={profile} /> : null}
       {pots.status === "error" ? (
-        <p className="mt-3 border-t border-line pt-3 text-xs text-[#b91c1c]">
+        <p className="mt-3 border-t border-line pt-3 text-xs text-danger">
           Ağırlık bilgisi yüklenemedi
         </p>
       ) : null}

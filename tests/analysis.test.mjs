@@ -386,7 +386,7 @@ test("demo samples stay inside the range and carry no experiment data", async (t
 
 /** Answers loadAnalysis; `options.watering` replaces the watering query. */
 function fakeDatabase(options = {}) {
-  const log = { windows: [], takes: {}, loads: 0 };
+  const log = { windows: [], takes: {}, loads: 0, sql: [] };
   const list = (name, rows) => ({
     findMany: async (args) => {
       log.takes[name] = args.take;
@@ -396,9 +396,10 @@ function fakeDatabase(options = {}) {
   const tx = {
     $executeRawUnsafe: async () => 0,
     $queryRaw: async (strings, ...values) => {
+      log.sql.push(strings.join("?"));
       if (!strings.join("").includes("WITH ORDINALITY")) {
         log.loads += 1;
-        return [];
+        return options.buckets ?? [];
       }
       const [channels, starts, ends] = values;
       log.windows.push(channels.map((channel, i) => [channel, starts[i], ends[i]]));
@@ -434,8 +435,31 @@ test("live data asks for exact windows and bounded rows", async () => {
   assert.deepEqual(experiment.weighInVoltages, [{ mv: 100, n: 7 }]);
   assert.equal(experiment.waterings.comparison.comparisons[0].difference, 100);
 
-  await loadAnalysis(query, "live");
-  assert.equal(log.loads, 1);
+  // Only the sensor buckets come from the cache; an edited weight shows at once.
+  const edited = fakeDatabase({
+    weights: [{ id: "a", potId: 6, grams: { toFixed: () => "970" }, measuredAt: at, createdAt: at }],
+  });
+  const again = await loadAnalysis(query, "live");
+  assert.equal(log.loads + edited.loads, 1);
+  assert.equal(again.experiment.weighIns[0].grams, 970);
+  assert.deepEqual(again.experiment.waterings.events, []);
+});
+
+test("0 mV is left out of every average and stays only in the zero count", async () => {
+  const row = (bucket, values) => ({
+    bucket, n: 3, soilTempC: 0, soilMoisture: 0, airTempC: 0, airHumidity: 0,
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].flatMap((c) => [[`e${c}`, values[c - 1]], [`z${c}`, 1]])),
+  });
+  const log = fakeDatabase({
+    buckets: [row("2026-12-08T00:00:00Z", [200, null, 1, 1, 1, 1])],
+    waterings: [{ id: "w", potId: 2, wateredAt: new Date("2026-12-08T09:00:00Z") }],
+  });
+  const { buckets } = await loadAnalysis({ from: "2026-12-08T00:00", to: "2026-12-09T00:00" }, "live");
+  // The all-zero channel has no value, while a temperature or moisture of 0 is real.
+  assert.deepEqual([buckets[0].mv[0], buckets[0].mv[1], buckets[0].zeros[1]], [200, null, 1]);
+  assert.deepEqual([buckets[0].soilTempC, buckets[0].soilMoisture], [0, 0]);
+  assert.equal(log.sql.length, 2);
+  for (const sql of log.sql) assert.doesNotMatch(sql, /(AVG|COUNT)\("electrodeMv"/);
 });
 
 test("unreadable waterings leave the other experiment data usable", async () => {
@@ -443,16 +467,17 @@ test("unreadable waterings leave the other experiment data usable", async () => 
     throw Object.assign(new Error("query failed"), { code });
   };
   const query = { from: "2026-12-11T00:00", to: "2026-12-12T00:00" };
-  const failed = fakeDatabase({ waterings: fail("P1001") });
-  for (const loads of [1, 2]) {
+  // P2021 is a missing table: a failed deployment, not an empty result.
+  for (const code of ["P1001", "P2021"]) {
+    fakeDatabase({ waterings: fail(code) });
     const { experiment } = await loadAnalysis(query, "live");
     assert.equal(experiment.status, "ready");
     assert.deepEqual(experiment.waterings, { status: "error" });
-    // Not cached, so the next request tries again.
-    assert.equal(failed.loads, loads);
+    fakeDatabase({ weights: fail(code) });
+    assert.deepEqual((await loadAnalysis(query, "live")).experiment, { status: "error" });
   }
-  fakeDatabase({ waterings: fail("P2021") });
-  assert.deepEqual((await loadAnalysis(query, "live")).experiment.waterings, { status: "missing" });
+  fakeDatabase();
+  assert.equal((await loadAnalysis(query, "live")).experiment.waterings.status, "ready");
 });
 
 test("CSV numbers use a decimal comma and never an exponent", () => {

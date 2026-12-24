@@ -15,10 +15,12 @@ registerHooks({
 });
 
 const { toPotProfile, toPotProfiles } = await import("../src/components/dashboard/profiles.ts");
-const { channelNames, renameAlerts } = await import("../src/components/dashboard/helpers.ts");
-const { deviceView, OFFLINE_AFTER_SECONDS } = await import(
-  "../src/components/dashboard/device.ts"
+const { channelNames, keepLastValid } = await import(
+  "../src/components/dashboard/helpers.ts"
 );
+const device_ = await import("../src/components/dashboard/device.ts");
+const deviceView = (state, age, streamLost, limit = 120) =>
+  device_.deviceView(state, age, streamLost, limit);
 
 const summary = (id, extra = {}) => ({
   id,
@@ -64,14 +66,6 @@ test("names follow the channel, not the edited number", () => {
   assert.equal(channelNames({ status: "error" })[0], "Kanal 1");
   assert.equal(channelNames({ status: "demo" })[0], "1. Saksı");
 
-  const alerts = [
-    { key: "pot-0-low", title: "1. Saksı gerilimi düşük", detail: "", severity: "warning" },
-    { key: "moisture-low", title: "Toprak çok kuru", detail: "", severity: "danger" },
-  ];
-  assert.deepEqual(
-    renameAlerts(alerts, names).map((alert) => alert.title),
-    ["2. Saksı gerilimi düşük", "Toprak çok kuru"],
-  );
 });
 
 const device = (extra = {}) => ({
@@ -88,11 +82,48 @@ const device = (extra = {}) => ({
 const values = (view) => view.rows.map((row) => row.value);
 
 test("the device is online up to and including the threshold", () => {
-  assert.equal(OFFLINE_AFTER_SECONDS, 120);
   assert.equal(deviceView(device(), 120, false).connection, "online");
   assert.equal(deviceView(device(), 120.1, false).connection, "offline");
+  assert.equal(deviceView(device(), 300, false, 600).connection, "online");
+  assert.equal(deviceView(device(), 31, false, 30).connection, "offline");
   // A broken panel connection says nothing about the device itself.
   assert.equal(deviceView(device(), 500, true).connection, "unknown");
+});
+
+test("without the settings the connection is unknown and nothing looks current", () => {
+  const view = deviceView(device(), 0, false, null);
+  assert.equal(view.connection, "unknown");
+  assert.ok(view.rows.every((row) => row.hint === "Son bilinen değer"));
+});
+
+test("a missing value keeps the last valid one with its own time", () => {
+  const reading = (recordedAt, extra = {}) => ({
+    recordedAt,
+    soilTempC: 20,
+    soilMoisture: 0,
+    airTempC: null,
+    airHumidity: 45,
+    electrodeMv: [0, 2, 3, 4, 5, 6],
+    ...extra,
+  });
+  const earlier = { airTempC: { value: 21, at: "t0" } };
+  const first = keepLastValid(earlier, reading("t1"));
+  assert.deepEqual(first.airTempC, { value: 21, at: "t0" });
+  // Zero is a value, not a gap.
+  assert.deepEqual(first.soilMoisture, { value: 0, at: "t1" });
+  assert.deepEqual(first.electrodeMv[0], { value: 0, at: "t1" });
+
+  const second = keepLastValid(first, reading("t2", { soilTempC: null, electrodeMv: [Number.NaN, 9] }));
+  assert.deepEqual(second.soilTempC, { value: 20, at: "t1" });
+  assert.deepEqual(second.airHumidity, { value: 45, at: "t2" });
+  assert.deepEqual(second.electrodeMv.slice(0, 3), [
+    { value: 0, at: "t1" },
+    { value: 9, at: "t2" },
+    { value: 3, at: "t1" },
+  ]);
+
+  assert.deepEqual(keepLastValid(second, null), second);
+  assert.equal(keepLastValid(null, null).soilTempC, null);
 });
 
 test("current values have a tone and no stale mark", () => {

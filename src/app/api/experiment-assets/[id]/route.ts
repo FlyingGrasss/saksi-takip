@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { guardedChange, type RecordContext } from "@/lib/experiment/phase3-http";
+import { photoOwnerSchema, removePhoto } from "@/lib/experiment/photos";
 import { jsonError } from "@/lib/http";
 import { resolveViewMode } from "@/lib/view-mode";
 
@@ -8,6 +10,11 @@ const FILE_TYPES = {
   PNG: { contentType: "image/png", extension: "png" },
   WEBP: { contentType: "image/webp", extension: "webp" },
 } as const;
+
+const removeSchema = z.strictObject({
+  owner: photoOwnerSchema,
+  expectedVersion: z.int().min(1).max(2_147_483_647),
+});
 
 const notFound = () => jsonError("not_found", "Asset not found.", 404);
 
@@ -49,4 +56,17 @@ export async function GET(
     });
     return jsonError("server_error", "Asset could not be loaded.", 500);
   }
+}
+
+/** Removes one electrode or journal photo; pot photos and lab PDFs never match. */
+export function DELETE(request: Request, context: RecordContext): Promise<Response> {
+  return guardedChange(request, context, {
+    scope: "api/experiment-assets",
+    schema: removeSchema,
+    run: async (prisma, photoId, input) => {
+      const { status } = await removePhoto(prisma, { photoId, ...input });
+      // Removing never needs a free slot or quota.
+      return { status: status === "ok" || status === "missing" ? status : "stale" };
+    },
+  });
 }

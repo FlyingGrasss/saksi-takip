@@ -47,7 +47,7 @@ function SampleFilter({
                 "inline-flex min-h-9 max-w-full items-center rounded-lg border px-3 py-1 text-xs font-medium transition-colors [overflow-wrap:anywhere]",
                 sample === active
                   ? "border-ink bg-subtle text-ink"
-                  : "border-line text-muted hover:border-[#a1a1aa] hover:text-ink",
+                  : "border-line text-muted hover:border-line-hover hover:text-ink",
               )}
             >
               {sample ? labels[sample] : "Tümü"}

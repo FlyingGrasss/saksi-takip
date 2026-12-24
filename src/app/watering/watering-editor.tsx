@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { formatAmount, formatWeighTime } from "@/app/pots/[id]/forms";
-import { Field, TextField, inputClass, type FieldErrors } from "@/app/pots/[id]/write-dialog";
+import { Field, TextField, type FieldErrors } from "@/app/pots/[id]/write-dialog";
+import { inputClass } from "@/components/form-classes";
 import { cn } from "@/lib/cn";
 import type { WateringDto } from "@/lib/watering/contracts";
 import {

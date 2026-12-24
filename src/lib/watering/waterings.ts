@@ -1,5 +1,11 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { createWithReceipt, requestDigest, type CreateResult } from "@/lib/experiment/write";
+import {
+  changeRecord,
+  createWithReceipt,
+  requestDigest,
+  type ChangeResult,
+  type CreateResult,
+} from "@/lib/experiment/write";
 import type { WateringCreateInput, WateringDto, WateringUpdateInput } from "./contracts";
 
 // Server only. Records of waterings that already happened. The client is a
@@ -177,8 +183,12 @@ export function createWatering(
 }
 
 /** The write already checked id and version; this only explains a refusal. */
-async function explain(prisma: PrismaClient, id: string, count: number): Promise<RecordChangeResult> {
-  if (count === 1) return { status: "ok" };
+async function explain(
+  prisma: PrismaClient,
+  id: string,
+  result: ChangeResult,
+): Promise<RecordChangeResult> {
+  if (result.status === "ok") return result;
   const row = await prisma.watering.findUnique({ where: { id }, select: { id: true } });
   return { status: row ? "conflict" : "missing" };
 }
@@ -189,11 +199,16 @@ export async function updateWatering(
   input: WateringUpdateInput,
 ): Promise<RecordChangeResult> {
   const { expectedVersion, ...data } = input;
-  const { count } = await prisma.watering.updateMany({
-    where: { id, version: expectedVersion },
-    data: { ...data, version: { increment: 1 } },
+  const where = { id, version: expectedVersion };
+  const result = await changeRecord(prisma, {
+    entity: "WATERING",
+    id,
+    read: (tx) => tx.watering.findFirst({ where }),
+    after: () => data,
+    write: (tx) =>
+      tx.watering.updateMany({ where, data: { ...data, version: { increment: 1 } } }),
   });
-  return explain(prisma, id, count);
+  return explain(prisma, id, result);
 }
 
 export async function deleteWatering(
@@ -201,6 +216,13 @@ export async function deleteWatering(
   id: string,
   expectedVersion: number,
 ): Promise<RecordChangeResult> {
-  const { count } = await prisma.watering.deleteMany({ where: { id, version: expectedVersion } });
-  return explain(prisma, id, count);
+  const where = { id, version: expectedVersion };
+  const result = await changeRecord(prisma, {
+    entity: "WATERING",
+    id,
+    read: (tx) => tx.watering.findFirst({ where }),
+    after: () => null,
+    write: (tx) => tx.watering.deleteMany({ where }),
+  });
+  return explain(prisma, id, result);
 }

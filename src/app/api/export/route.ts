@@ -37,7 +37,7 @@ export async function GET(request: Request): Promise<Response> {
       headers: {
         "Cache-Control": "no-store",
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="saksi-takip-${minutes}dk.csv"`,
+        "Content-Disposition": `attachment; filename="saksi-takip-${snapshot.mode === "demo" ? "DEMO-" : ""}${minutes}dk.csv"`,
       },
     });
   } catch (error) {

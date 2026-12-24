@@ -18,7 +18,7 @@ export default function NotFound() {
       <div className="mt-5 flex justify-center">
         <Link
           href="/"
-          className="rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#3f3f46]"
+          className="rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-on-ink transition-colors hover:bg-ink-hover"
         >
           Panele dön
         </Link>

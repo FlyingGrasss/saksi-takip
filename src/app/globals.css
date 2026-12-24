@@ -1,18 +1,140 @@
 @import "tailwindcss";
 
-@theme {
-  --color-ink: #18181b;
-  --color-muted: #71717a;
-  --color-line: #e4e4e7;
+/*
+ * Colour tokens. Use them as Tailwind classes (bg-surface, text-danger,
+ * border-line); never write a hex colour or bg-white/text-white in a page.
+ * They switch with the theme by themselves, so `dark:` is rarely needed.
+ *
+ *   canvas          page background
+ *   surface         cards, dialogs, inputs, table cells
+ *   subtle          quiet fill: table heads, empty boxes, neutral pills
+ *   line            normal border; line-strong: dashed boxes, chart baseline;
+ *                   line-hover: border of a hovered control
+ *   ink             main text; also the primary button: bg-ink text-on-ink
+ *                   hover:bg-ink-hover
+ *   muted           secondary text
+ *   accent          brand green fill, with text-on-accent
+ *   ok / warn / danger / info
+ *                   status text; box: border-X-line bg-X-surface text-X
+ *   warn-strong     long warning text; warn-line-strong: button in a warn box
+ *   info-link       link in an info box
+ *   danger-solid    delete button: bg-danger-solid text-on-danger
+ *                   hover:bg-danger-solid-hover
+ *   focus           focus ring
+ *   grid            chart grid lines
+ *
+ * Series colours in charts: seriesColor(hex) from "@/components/chart".
+ * Dialog backdrops are dimmed here for every <dialog>. Print is always light.
+ */
+@theme static {
+  --color-canvas: #ffffff;
   --color-surface: #ffffff;
   --color-subtle: #f7f7f8;
+  --color-line: #e4e4e7;
+  --color-line-strong: #d4d4d8;
+  --color-line-hover: #a1a1aa;
+  --color-ink: #18181b;
+  --color-ink-hover: #3f3f46;
+  --color-on-ink: #ffffff;
+  --color-muted: #71717a;
   --color-accent: #166534;
+  --color-on-accent: #ffffff;
+  --color-ok: #15803d;
+  --color-ok-line: #cde9d5;
+  --color-ok-surface: #f0faf3;
+  --color-warn: #a16207;
+  --color-warn-strong: #854d0e;
+  --color-warn-line: #f0dfb9;
+  --color-warn-line-strong: #e8d3a4;
+  --color-warn-surface: #fdf8ec;
+  --color-danger: #b91c1c;
+  --color-danger-line: #f3cfcf;
+  --color-danger-surface: #fdf2f2;
+  --color-danger-solid: #b91c1c;
+  --color-danger-solid-hover: #991b1b;
+  --color-on-danger: #ffffff;
+  --color-info: #1e3a8a;
+  --color-info-link: #1d4ed8;
+  --color-info-line: #dbe6f5;
+  --color-info-surface: #f4f8fe;
+  --color-focus: #2563eb;
+  --color-grid: #f1f1f3;
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
+/*
+ * <html data-theme="light|dark"> comes from the theme cookie; without it the
+ * system decides. Only `screen` can be dark, so print keeps the light values.
+ */
+@custom-variant dark {
+  @media screen {
+    &:where([data-theme="dark"], [data-theme="dark"] *) {
+      @slot;
+    }
+  }
+  @media screen and (prefers-color-scheme: dark) {
+    &:where(html:not([data-theme]), html:not([data-theme]) *) {
+      @slot;
+    }
+  }
+}
+
 :root {
   color-scheme: light;
+  --series-lift: 0%;
+  --selection: #dcfce7;
+  --selection-ink: #14532d;
+
+  @variant dark {
+    color-scheme: dark;
+    --series-lift: 45%;
+    /* Pot and group colours, named after their light hex; see seriesColor(). */
+    --series-166534: #4ade80;
+    --series-1d4ed8: #60a5fa;
+    --series-b45309: #fb923c;
+    --series-9d174d: #f472b6;
+    --series-0f766e: #22d3ee;
+    --series-6d28d9: #a78bfa;
+    --selection: #14532d;
+    --selection-ink: #dcfce7;
+    --color-canvas: #0e0e10;
+    --color-surface: #18181b;
+    --color-subtle: #212125;
+    --color-line: #2e2e33;
+    --color-line-strong: #45454d;
+    --color-line-hover: #71717a;
+    --color-ink: #f4f4f5;
+    --color-ink-hover: #d4d4d8;
+    --color-on-ink: #18181b;
+    --color-muted: #a1a1aa;
+    --color-accent: #4ade80;
+    --color-on-accent: #052e16;
+    --color-ok: #4ade80;
+    --color-ok-line: #1f4a2d;
+    --color-ok-surface: #12261a;
+    --color-warn: #fbbf24;
+    --color-warn-strong: #fcd34d;
+    --color-warn-line: #4d3a12;
+    --color-warn-line-strong: #6b5119;
+    --color-warn-surface: #2a2110;
+    --color-danger: #f87171;
+    --color-danger-line: #5a2323;
+    --color-danger-surface: #2d1515;
+    --color-danger-solid: #b91c1c;
+    --color-danger-solid-hover: #991b1b;
+    --color-on-danger: #ffffff;
+    --color-info: #bfdbfe;
+    --color-info-link: #93c5fd;
+    --color-info-line: #1e3a5f;
+    --color-info-surface: #131f33;
+    --color-focus: #60a5fa;
+    --color-grid: #29292e;
+
+    dialog::backdrop {
+      background-color: rgb(0 0 0 / 0.65);
+    }
+  }
 }
 
 html {
@@ -20,7 +142,7 @@ html {
 }
 
 body {
-  background-color: #ffffff;
+  background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -32,12 +154,12 @@ body {
 }
 
 ::selection {
-  background-color: #dcfce7;
-  color: #14532d;
+  background-color: var(--selection);
+  color: var(--selection-ink);
 }
 
 :focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
 

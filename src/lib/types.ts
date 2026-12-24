@@ -8,6 +8,15 @@ export type Reading = {
   electrodeMv: number[];
 };
 
+export type SensorKey = "soilTempC" | "soilMoisture" | "airTempC" | "airHumidity";
+
+export type StampedValue = { value: number; at: string };
+
+/** The newest valid raw value of each metric, with its own measurement time. */
+export type LastValid = Record<SensorKey, StampedValue | null> & {
+  electrodeMv: (StampedValue | null)[];
+};
+
 export type RangeMinutes = 60 | 360 | 1440 | 10080;
 
 export type Snapshot = {
@@ -46,13 +55,6 @@ export type DeviceState =
       uptimeSeconds: number | null;
       pendingSamples: number | null;
     };
-
-export type PotAlert = {
-  key: string;
-  title: string;
-  detail: string;
-  severity: "warning" | "danger";
-};
 
 export type IngestPayload = {
   deviceId?: string;

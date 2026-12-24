@@ -1,15 +1,126 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { headers } from "next/headers";
+import type { ReactNode } from "react";
 import { Card, PageHeader, Pill } from "@/components/ui";
-import { POTS } from "@/lib/pots";
 import { deviceId } from "@/lib/readings";
 import { resolveViewMode } from "@/lib/view-mode";
 
 export const metadata: Metadata = {
   title: "Kurulum",
-  description:
-    "Cihaz bağlantısı, ortam değişkenleri, kalibrasyon ve telefon kurulumu",
+  description: "Ölçüm kartını ve telefonu adım adım hazırlama",
 };
+
+// The device facts below come from firmware/README.md and saksi_takip.ino.
+
+const PARTS = [
+  "ESP32 geliştirme kartı, 5 V USB adaptör (en az 1 A) ve kablosu",
+  "2 adet ADS1115 modülü",
+  "6 çift bakır ve çinko elektrot",
+  "DS18B20 toprak sıcaklığı sensörü ve 4,7 kΩ direnç",
+  "DHT22 hava sensörü ve 10 kΩ direnç (modülün üzerinde varsa gerekmez)",
+  "Kapasitif toprak nemi sensörü",
+  "Devre tahtası ve jumper kablolar",
+  "2,4 GHz WiFi ağı. ESP32, 5 GHz ağlara bağlanamaz.",
+];
+
+const LIBRARIES = [
+  "OneWire (Paul Stoffregen)",
+  "DallasTemperature (Miles Burton)",
+  "DHT sensor library (Adafruit); sorarsa Adafruit Unified Sensor’ı da kurun",
+  "Adafruit ADS1X15 (Adafruit)",
+];
+
+const WIRING: Array<{ part: string; wires: Array<[from: string, to: string]> }> = [
+  {
+    part: "DS18B20 (toprak sıcaklığı)",
+    wires: [
+      ["Kırmızı", "3,3 V"],
+      ["Siyah", "GND"],
+      ["Sarı", "GPIO 4"],
+      ["4,7 kΩ direnç", "GPIO 4 ile 3,3 V arası"],
+    ],
+  },
+  {
+    part: "DHT22 (hava)",
+    wires: [
+      ["VDD (+)", "3,3 V"],
+      ["GND (−)", "GND"],
+      ["DATA", "GPIO 27"],
+      ["10 kΩ direnç", "GPIO 27 ile 3,3 V arası"],
+    ],
+  },
+  {
+    part: "Kapasitif nem sensörü",
+    wires: [
+      ["VCC", "3,3 V"],
+      ["GND", "GND"],
+      ["AOUT", "GPIO 34"],
+    ],
+  },
+  {
+    part: "ADS1115, birinci modül",
+    wires: [
+      ["VDD", "3,3 V"],
+      ["GND ve ADDR", "GND"],
+      ["SDA", "GPIO 21"],
+      ["SCL", "GPIO 22"],
+      ["A0, A1, A2, A3", "1, 2, 3 ve 4. saksının bakırı"],
+    ],
+  },
+  {
+    part: "ADS1115, ikinci modül",
+    wires: [
+      ["VDD ve ADDR", "3,3 V"],
+      ["GND", "GND"],
+      ["SDA", "GPIO 21"],
+      ["SCL", "GPIO 22"],
+      ["A0, A1", "5 ve 6. saksının bakırı"],
+    ],
+  },
+  {
+    part: "Elektrotlar",
+    wires: [
+      ["Bakır (+)", "ADS1115 girişi"],
+      ["Çinko (−)", "GND"],
+    ],
+  },
+];
+
+const PROBLEMS: Array<{ sign: string; fix: string }> = [
+  {
+    sign: "Yükleme “Connecting...” yazısında kalıyor",
+    fix: "BOOT tuşunu basılı tutun, EN tuşuna bir kez basın, sonra BOOT’u bırakın.",
+  },
+  {
+    sign: "[WiFi] bağlanamadı",
+    fix: "secrets.h içindeki WiFi adını ve şifresini kontrol edin. Ağ 2,4 GHz olmalı.",
+  },
+  {
+    sign: "HTTP 401",
+    fix: "Cihaz anahtarı yanlış. Emre’nin verdiği değeri secrets.h dosyasına yeniden, eksiksiz yapıştırın.",
+  },
+  {
+    sign: "HTTP 409",
+    fix: "Kartın DEVICE_ID değeri sitedekiyle aynı değil. saksi_takip.ino içindeki değeri değiştirdiyseniz geri alın.",
+  },
+  {
+    sign: "HTTP 400, 429 veya 503",
+    fix: "Sunucu ölçümü kabul etmedi. Satırı kopyalayıp Emre’ye iletin.",
+  },
+  {
+    sign: "Eksi bir HTTP kodu",
+    fix: "WiFi veya internet yok. Kart bir sonraki ölçümde yeniden dener.",
+  },
+  {
+    sign: "toprak=nan veya -127",
+    fix: "DS18B20 kablolarını, 4,7 kΩ direnci ve 3,3 V beslemeyi kontrol edin.",
+  },
+  {
+    sign: "Elektrot değeri 0.0",
+    fix: "Bakır ve çinko ters ya da boşta olabilir. ADS1115 kablolarına ve ADDR bağlantılarına da bakın.",
+  },
+];
 
 const ENV_VARS: Array<{
   name: string;
@@ -92,6 +203,32 @@ function resolveBaseUrl(appUrl: string | undefined, host: string | null) {
   return PLACEHOLDER_URL;
 }
 
+const listClass = "list-disc space-y-1.5 pl-5";
+const linkClass = "font-medium text-ink underline underline-offset-2";
+
+function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  return (
+    <li>
+      <Card>
+        <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink sm:px-5">
+          {number}. {title}
+        </h2>
+        <div className="space-y-3 px-4 py-4 text-sm leading-relaxed text-muted [overflow-wrap:anywhere] sm:px-5">
+          {children}
+        </div>
+      </Card>
+    </li>
+  );
+}
+
+function Code({ children }: { children: ReactNode }) {
+  return <code className="font-mono text-[13px] text-ink">{children}</code>;
+}
+
+function Strong({ children }: { children: ReactNode }) {
+  return <span className="font-medium text-ink">{children}</span>;
+}
+
 export default async function SetupPage() {
   const host = (await headers()).get("host");
   const baseUrl = resolveBaseUrl(process.env.NEXT_PUBLIC_APP_URL, host);
@@ -104,68 +241,248 @@ export default async function SetupPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Kurulum"
-        description="Cihaz bağlantısı, ortam değişkenleri, kalibrasyon ve telefon kurulumu"
-      />
+      <PageHeader title="Kurulum" description="Ölçüm kartını ve telefonu adım adım hazırlayın" />
 
-      <section aria-label="Sistem durumu" className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-line bg-surface px-4 py-3">
-          <p className="text-xs font-medium text-muted">Çalışma modu</p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            <Pill tone={demo ? "neutral" : "live"}>
-              {demo ? "Demo" : "Canlı"}
-            </Pill>
-            <span className="text-xs text-muted">
-              {demo ? "Sentetik veri" : "Gerçek ölçüm"}
-            </span>
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted">
-            Üst çubuktaki Demo / Canlı düğmesi yalnızca görünümü değiştirir.
-            Cihaz verisi her iki görünümde de kaydedilir.
+      <p className="mb-4 rounded-xl border border-warn-line bg-warn-surface px-4 py-3 text-sm leading-relaxed text-warn-strong">
+        <span className="font-medium">Yeni kod henüz gerçek bir kartta denenmedi.</span> Yalnızca
+        derlendi. İlk yüklemede sorun çıkabilir; gördüğünüz hatayı not edip Emre’ye iletin.
+      </p>
+
+      <ol className="space-y-4">
+        <Step number={1} title="Malzemeleri hazırlayın">
+          <ul className={listClass}>
+            {PARTS.map((part) => (
+              <li key={part}>{part}</li>
+            ))}
+          </ul>
+          <p>SD kart modülü ve su seviye anahtarı isteğe bağlıdır. İlk kurulumda takmayın.</p>
+        </Step>
+
+        <Step number={2} title="Arduino IDE’yi hazırlayın">
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>Bilgisayara Arduino IDE 2.x kurun.</li>
+            <li>
+              <Strong>File → Preferences → Additional boards manager URLs</Strong> alanına şu adresi
+              ekleyin:{" "}
+              <Code>https://espressif.github.io/arduino-esp32/package_esp32_index.json</Code>
+            </li>
+            <li>
+              <Strong>Tools → Board → Boards Manager</Strong> içinden{" "}
+              <Strong>esp32 by Espressif Systems</Strong> paketini kurun. Kod 2.0.17 ve 3.3.13
+              sürümleriyle derlendi; 4.x denenmedi.
+            </li>
+            <li>
+              <Strong>Library Manager</Strong> içinden şu kütüphaneleri kurun:
+              <ul className={`${listClass} mt-1.5`}>
+                {LIBRARIES.map((library) => (
+                  <li key={library}>{library}</li>
+                ))}
+              </ul>
+            </li>
+          </ol>
+        </Step>
+
+        <Step number={3} title="Gizli bilgileri yazın">
+          <p>
+            Projedeki <Code>firmware/saksi_takip</Code> klasörünü açın.{" "}
+            <Code>secrets.example.h</Code> dosyasını aynı klasöre kopyalayın ve kopyanın adını{" "}
+            <Code>secrets.h</Code> yapın. İçinde dört değeri doldurun:
           </p>
-        </div>
-
-        <div className="rounded-xl border border-line bg-surface px-4 py-3">
-          <p className="text-xs font-medium text-muted">Ingest jetonu</p>
-          <div className="mt-1.5">
-            <Pill tone={tokenConfigured ? "ok" : "warn"}>
-              {tokenConfigured ? "Tanımlı" : "Tanımlı değil"}
-            </Pill>
-          </div>
-          <p className="mt-1 font-mono text-[11px] text-muted">INGEST_TOKEN</p>
-        </div>
-
-        <div className="rounded-xl border border-line bg-surface px-4 py-3">
-          <p className="text-xs font-medium text-muted">Cihaz kimliği</p>
-          <p className="mt-1.5 break-words font-mono text-sm font-medium text-ink">
-            {id}
+          <ul className={listClass}>
+            <li>
+              <Code>WIFI_SSID</Code>: WiFi ağının adı
+            </li>
+            <li>
+              <Code>WIFI_PASSWORD</Code>: WiFi şifresi
+            </li>
+            <li>
+              <Code>API_URL</Code>: bu sitenin <Code>https://</Code> ile başlayan adresi ve sonuna{" "}
+              <Code>/api/ingest</Code>
+            </li>
+            <li>
+              <Code>INGEST_TOKEN</Code>: cihaz anahtarı.{" "}
+              <Strong>Emre bunu size özel olarak verir.</Strong>
+            </li>
+          </ul>
+          <p>
+            Değerleri tırnak işaretlerinin içine yazın. <Code>secrets.h</Code> dosyasını kimseyle
+            paylaşmayın, ödeve veya gruba eklemeyin.
           </p>
-          <p className="mt-1 font-mono text-[11px] text-muted">DEVICE_ID</p>
-        </div>
+        </Step>
 
-        <div className="rounded-xl border border-line bg-surface px-4 py-3">
-          <p className="text-xs font-medium text-muted">Veritabanı</p>
-          <div className="mt-1.5">
-            <Pill tone={databaseConfigured ? "ok" : "warn"}>
-              {databaseConfigured ? "Tanımlı" : "Tanımlı değil"}
-            </Pill>
+        <Step number={4} title="Kabloları bağlayın">
+          <p>
+            Sensörleri 3,3 V ile besleyin; sinyal uçlarına 5 V vermeyin. Bütün GND uçları ortak
+            olmalı.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {WIRING.map(({ part, wires }) => (
+              <div key={part} className="min-w-0 rounded-xl border border-line px-4 py-3">
+                <h3 className="text-sm font-semibold text-ink">{part}</h3>
+                <dl className="mt-2 divide-y divide-line">
+                  {wires.map(([from, to]) => (
+                    <div key={from} className="grid grid-cols-2 gap-3 py-1.5">
+                      <dt>{from}</dt>
+                      <dd className="font-medium text-ink">{to}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
           </div>
-          <p className="mt-1 font-mono text-[11px] text-muted">DATABASE_URL</p>
-        </div>
-      </section>
+          <p>
+            Bir saksıdaki bakır ve çinko birbirine değmesin. Bütün saksılarda aynı derinliği ve
+            yaklaşık aynı aralığı kullanın.
+          </p>
+        </Step>
 
-      <div className="space-y-4">
-        <Card>
-          <div className="border-b border-line px-4 py-3 sm:px-5">
-            <h2 className="text-sm font-semibold text-ink">1. Cihaz</h2>
-            <p className="mt-1 text-xs text-muted">
-              ESP32 her ölçüm döngüsünde aşağıdaki isteği gönderir. Adres ve
-              jeton değerleri gerçek ortamla değiştirilmelidir.
-            </p>
-          </div>
-          <div className="px-4 py-4 sm:px-5">
-            <pre className="overflow-x-auto rounded-xl border border-line bg-subtle p-4 font-mono text-xs leading-relaxed text-ink">
+        <Step number={5} title="Kodu SD kart kapalıyken yükleyin">
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>
+              <Code>saksi_takip.ino</Code> dosyasını Arduino IDE ile açın. Dosyayı klasöründen
+              çıkarmayın.
+            </li>
+            <li>
+              Kodda <Code>#define USE_SD_CARD 0</Code> yazdığını görün. İlk yüklemede böyle kalsın.
+            </li>
+            <li>
+              Kartı USB ile bilgisayara bağlayın. <Strong>Tools</Strong> menüsünde Board için{" "}
+              <Strong>ESP32 Dev Module</Strong>, Port için kartın portunu seçin.
+            </li>
+            <li>
+              <Strong>Upload</Strong> düğmesine basın.
+            </li>
+            <li>
+              <Strong>Tools → Serial Monitor</Strong> penceresini açın ve hızı{" "}
+              <Strong>115200</Strong> yapın.
+            </li>
+          </ol>
+          <p>
+            Her şey yolundaysa 5 saniyede bir <Code>HTTP 200</Code> ve <Code>[POST] tamam.</Code>{" "}
+            satırlarını görürsünüz.
+          </p>
+          <p>
+            SD kartı ancak veri düzenli geldikten sonra ekleyin: FAT32 kartı ve modülü takın,{" "}
+            <Code>USE_SD_CARD</Code> değerini <Code>1</Code> yapıp kodu yeniden yükleyin. Modülün
+            uçları: SCK GPIO 18, MISO GPIO 19, MOSI GPIO 23, CS GPIO 25.
+          </p>
+        </Step>
+
+        <Step number={6} title="Verinin geldiğini Panel’de görün">
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>
+              <Link href="/" className={linkClass}>
+                Panel
+              </Link>{" "}
+              sayfasını açın ve üstteki düğmeden <Strong>Canlı</Strong> görünümü seçin. Demo
+              görünümündeki sayılar örnektir.
+            </li>
+            <li>
+              <Strong>Cihaz (ESP32)</Strong> kartında <Strong>Çevrimiçi</Strong> yazmalı.
+            </li>
+            <li>
+              Aynı karttaki <Strong>Son ölçüm zamanı</Strong> ilerlemeli.
+            </li>
+          </ol>
+          <p>
+            Sonra toprak nemi sensörünü{" "}
+            <Link href="/calibration" className={linkClass}>
+              Kalibrasyon
+            </Link>{" "}
+            sayfasıyla ayarlayın. Deney tarihleri ve sınırlar{" "}
+            <Link href="/settings" className={linkClass}>
+              Ayarlar
+            </Link>{" "}
+            sayfasındadır.
+          </p>
+        </Step>
+
+        <Step number={7} title="Veri gelmiyorsa bunlara bakın">
+          <p>
+            Önce Serial Monitor penceresindeki son satırları okuyun. Kartın üzerindeki LED, WiFi
+            bağlıyken sabit yanar; veri gönderilemezse yanıp söner. Bazı kartlarda ters çalışır.
+          </p>
+          <dl className="divide-y divide-line border-y border-line">
+            {PROBLEMS.map(({ sign, fix }) => (
+              <div key={sign} className="grid gap-1 py-2.5 sm:grid-cols-[minmax(0,14rem)_1fr] sm:gap-4">
+                <dt className="font-medium text-ink">{sign}</dt>
+                <dd>{fix}</dd>
+              </div>
+            ))}
+          </dl>
+        </Step>
+
+        <Step number={8} title="Siteyi telefona ekleyin">
+          <p>Mağazadan bir şey indirmeniz gerekmez.</p>
+          <ul className={listClass}>
+            <li>
+              <Strong>Android, Chrome:</Strong> sağ üstteki menüden <Strong>Ana ekrana ekle</Strong>{" "}
+              seçeneğine dokunun.
+            </li>
+            <li>
+              <Strong>iPhone, Safari:</Strong> <Strong>Paylaş</Strong> düğmesine dokunun, sonra{" "}
+              <Strong>Ana Ekrana Ekle</Strong> seçin.
+            </li>
+          </ul>
+        </Step>
+      </ol>
+
+      <details className="mt-6 rounded-xl border border-line bg-surface">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink sm:px-5">
+          Geliştirici bilgileri
+        </summary>
+        <div className="space-y-6 border-t border-line px-4 py-4 sm:px-5">
+          <section aria-label="Sistem durumu" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-line px-4 py-3">
+              <p className="text-xs font-medium text-muted">Çalışma modu</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <Pill tone={demo ? "neutral" : "live"}>{demo ? "Demo" : "Canlı"}</Pill>
+                <span className="text-xs text-muted">
+                  {demo ? "Sentetik veri" : "Gerçek ölçüm"}
+                </span>
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                Üst çubuktaki Demo / Canlı düğmesi yalnızca görünümü değiştirir. Cihaz verisi her
+                iki görünümde de kaydedilir.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-line px-4 py-3">
+              <p className="text-xs font-medium text-muted">Cihaz anahtarı</p>
+              <div className="mt-1.5">
+                <Pill tone={tokenConfigured ? "ok" : "warn"}>
+                  {tokenConfigured ? "Tanımlı" : "Tanımlı değil"}
+                </Pill>
+              </div>
+              <p className="mt-1 font-mono text-[11px] text-muted">INGEST_TOKEN</p>
+            </div>
+
+            <div className="rounded-xl border border-line px-4 py-3">
+              <p className="text-xs font-medium text-muted">Cihaz kimliği</p>
+              <p className="mt-1.5 break-words font-mono text-sm font-medium text-ink">{id}</p>
+              <p className="mt-1 font-mono text-[11px] text-muted">DEVICE_ID</p>
+            </div>
+
+            <div className="rounded-xl border border-line px-4 py-3">
+              <p className="text-xs font-medium text-muted">Veritabanı</p>
+              <div className="mt-1.5">
+                <Pill tone={databaseConfigured ? "ok" : "warn"}>
+                  {databaseConfigured ? "Tanımlı" : "Tanımlı değil"}
+                </Pill>
+              </div>
+              <p className="mt-1 font-mono text-[11px] text-muted">DATABASE_URL</p>
+            </div>
+          </section>
+
+          <section aria-labelledby="request-title">
+            <h2 id="request-title" className="text-sm font-semibold text-ink">
+              İstek örneği
+            </h2>
+            <pre
+              tabIndex={0}
+              aria-labelledby="request-title"
+              className="mt-2 overflow-x-auto rounded-xl border border-line bg-subtle p-4 font-mono text-xs leading-relaxed text-ink"
+            >
 {`POST ${endpoint}
 x-device-token: <INGEST_TOKEN>
 content-type: application/json
@@ -179,168 +496,52 @@ content-type: application/json
   "airHumidity": 51.2
 }`}
             </pre>
-            {baseUrl === PLACEHOLDER_URL ? (
-              <p className="mt-2 text-xs leading-relaxed text-muted">
-                Canlıda gerçek adresi görmek için NEXT_PUBLIC_APP_URL
-                tanımlayın.
+            <div className="mt-2 space-y-2 text-xs leading-relaxed text-muted">
+              {baseUrl === PLACEHOLDER_URL ? (
+                <p>Canlıda gerçek adresi görmek için NEXT_PUBLIC_APP_URL tanımlayın.</p>
+              ) : null}
+              <p>
+                sampleId her yeni ölçümde farklı olmalı; aynı paket yeniden gönderilirse aynı kimlik
+                kullanılmalı. Değerler örnektir, gerçek ölçümlerle değişir.
               </p>
-            ) : null}
-            <p className="mt-2 text-xs leading-relaxed text-muted">
-              sampleId her yeni ölçümde farklı olmalı; aynı paket yeniden
-              gönderilirse aynı kimlik kullanılmalı. Değerler örnektir, gerçek
-              ölçümlerle değişir.
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
-              İsteğe bağlı status nesnesi cihazın durumunu bildirir. Gönderilirse
-              beş alanı da içermelidir: wifiRssi, sdOk, tankOk, uptimeSeconds ve
-              pendingSamples. İlk üçü bilinmiyorsa null olabilir.
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
-              Önce veritabanını ve siteyi güncelleyin, yeni firmware’i en son
-              yükleyin. Eski sunucu status içeren ölçümleri reddeder.
-            </p>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="border-b border-line px-4 py-3 sm:px-5">
-            <h2 className="text-sm font-semibold text-ink">
-              2. Ortam değişkenleri
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Değerler bu sayfada gösterilmez; yalnızca hangi değişkenin ne işe
-              yaradığı listelenir.
-            </p>
-          </div>
-          <ul className="divide-y divide-line">
-            {ENV_VARS.map((item) => (
-              <li
-                key={item.name}
-                className="grid gap-1 px-4 py-3 sm:grid-cols-[220px_1fr_auto] sm:items-baseline sm:gap-4 sm:px-5"
-              >
-                <code className="font-mono text-xs font-semibold text-ink">
-                  {item.name}
-                </code>
-                <span className="text-sm leading-relaxed text-muted">
-                  {item.description}
-                </span>
-                <span className="justify-self-start sm:justify-self-end">
-                  <Pill tone="neutral">{item.tag}</Pill>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card>
-          <div className="border-b border-line px-4 py-3 sm:px-5">
-            <h2 className="text-sm font-semibold text-ink">3. Kalibrasyon</h2>
-            <p className="mt-1 text-xs text-muted">
-              Bantlar yer tutucudur; her saksı için ayrı ölçümle kalibre
-              edilmelidir.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-line bg-subtle text-left text-[11px] uppercase tracking-wide text-muted">
-                  <th scope="col" className="px-4 py-2 font-medium sm:px-5">
-                    Saksı
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    Referans bant
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium sm:px-5">
-                    Durum
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {POTS.map((pot) => (
-                  <tr key={pot.index}>
-                    <th
-                      scope="row"
-                      className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-ink sm:px-5"
-                    >
-                      {pot.name}
-                    </th>
-                    <td className="tabular whitespace-nowrap px-4 py-2.5 text-ink">
-                      {pot.band[0]}–{pot.band[1]} mV
-                    </td>
-                    <td className="px-4 py-2.5 sm:px-5">
-                      <Pill tone="neutral">Yer tutucu</Pill>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="border-t border-line px-4 py-3 sm:px-5">
-            <p className="text-xs leading-relaxed text-muted">
-              Tek okuma yerine birkaç dakikalık ortalamayı karşılaştırın.
-              Elektrot mV değeri toprak nemi ve sıcaklıkla birlikte kayar; bu
-              yüzden kalibrasyonu kuru ve nemli toprakta ayrı ayrı yapın.
-            </p>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="border-b border-line px-4 py-3 sm:px-5">
-            <h2 className="text-sm font-semibold text-ink">
-              4. Telefona kurulum
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Uygulama aynı adres üzerinden PWA olarak çalışır; mağaza kurulumu
-              gerekmez.
-            </p>
-          </div>
-          <div className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5">
-            <div className="rounded-xl border border-line px-4 py-3">
-              <h3 className="text-sm font-semibold text-ink">
-                Android · Chrome
-              </h3>
-              <p className="mt-1 text-sm leading-relaxed text-muted">
-                Tarayıcı menüsünden <span className="font-medium text-ink">Ana
-                ekrana ekle</span> seçeneğini kullanın.
+              <p>
+                İsteğe bağlı status nesnesi cihazın durumunu bildirir. Gönderilirse beş alanı da
+                içermelidir: wifiRssi, sdOk, tankOk, uptimeSeconds ve pendingSamples. İlk üçü
+                bilinmiyorsa null olabilir.
+              </p>
+              <p>
+                Önce veritabanını ve siteyi güncelleyin, yeni firmware’i en son yükleyin. Eski sunucu
+                status içeren ölçümleri reddeder.
               </p>
             </div>
-            <div className="rounded-xl border border-line px-4 py-3">
-              <h3 className="text-sm font-semibold text-ink">
-                iPhone · Safari
-              </h3>
-              <p className="mt-1 text-sm leading-relaxed text-muted">
-                Paylaş menüsünü açıp{" "}
-                <span className="font-medium text-ink">
-                  Paylaş → Ana Ekrana Ekle
-                </span>{" "}
-                adımını izleyin.
-              </p>
-            </div>
-          </div>
-        </Card>
+          </section>
 
-        <Card>
-          <div className="border-b border-line px-4 py-3 sm:px-5">
-            <h2 className="text-sm font-semibold text-ink">Donanım notları</h2>
-          </div>
-          <ul className="list-disc space-y-2 px-4 py-4 pl-8 text-sm leading-relaxed text-muted sm:px-5 sm:pl-9">
-            <li>
-              ESP32’nin dahili ADC’si gürültülüdür ve 3,3 V raylına
-              yakın doğrusal çalışmaz. ~1 mV’luk elektrot sinyalleri için
-              ADS1115 (16 bit, I2C) veya op-amp kademesi kullanın.
-            </li>
-            <li>
-              ADC girişine asla 3,3 V üzerinde gerilim vermeyin. Daha yüksek
-              gerilimler için gerilim bölücü kullanın.
-            </li>
-            <li>DS18B20 veri hattına 4,7 kΩ pull-up direnç bağlayın.</li>
-            <li>
-              DHT22 3,3 V ile çalışır; okuma kararlılığı için kabloyu kısa
-              tutun.
-            </li>
-          </ul>
-        </Card>
-      </div>
+          <section aria-labelledby="env-title">
+            <h2 id="env-title" className="text-sm font-semibold text-ink">
+              Ortam değişkenleri
+            </h2>
+            <p className="mt-1 text-xs text-muted">Değerler bu sayfada gösterilmez.</p>
+            <ul className="mt-2 divide-y divide-line border-y border-line">
+              {ENV_VARS.map((item) => (
+                <li
+                  key={item.name}
+                  className="grid gap-1.5 py-3 sm:grid-cols-[14rem_1fr_auto] sm:items-center sm:gap-4"
+                >
+                  <code className="font-mono text-xs font-semibold text-ink [overflow-wrap:anywhere]">
+                    {item.name}
+                  </code>
+                  <span className="text-sm leading-relaxed text-muted [overflow-wrap:anywhere]">
+                    {item.description}
+                  </span>
+                  <span className="justify-self-start sm:justify-self-end">
+                    <Pill tone="neutral">{item.tag}</Pill>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </details>
     </div>
   );
 }

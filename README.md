@@ -21,8 +21,7 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
 - **Canlı panel:** son ölçüm, bağlantı durumu, toprak/hava sıcaklığı, toprak
   nemi ve hava nemi.
 - **Altı saksı:** her saksı için ayrı elektrot gerilimi, renk kodu ve
-  düşük/dengeli/yüksek durumu; bant dışı değerlerde uyarı. Toprak nemi ve toprak
-  sıcaklığı tek bir **ortak sensörden** gelir, saksı başına ölçülmez.
+  son ölçüm zamanı. Toprak nemi ve toprak sıcaklığı tek bir **ortak sensörden** gelir, saksı başına ölçülmez.
 - **Saksı profilleri:** numara, ad, deney grubu (düşük/orta/yüksek nem),
   başlangıç ve hedef ağırlık, hedef nem aralığı, toprak türü, elektrot aralığı,
   gömme derinliği ve fotoğraf.
@@ -45,8 +44,26 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
   isteğe bağlı PDF raporu.
 - **Geçmiş + CSV:** 1 saat, 6 saat, 24 saat ve 7 gün aralıklarında grafik;
   seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
-- **Kurulum:** uygulama içinde token, ortam değişkenleri, kalibrasyon ve
-  telefon kurulumu adımları (kablolama ayrıntıları `firmware/README.md`).
+- **Kurulum:** `/setup` sayfasında ESP32 ve telefon için adım adım anlatım
+  (kablolama ayrıntıları `firmware/README.md`).
+- **Ayarlar:** `/settings` sayfasında deney tarihleri, bildirim eşikleri, elle
+  pompa debisi ve planlanan ölçüm aralığı. Buradaki hiçbir ayar cihaza
+  gönderilmez.
+- **Kalibrasyon:** `/calibration` sayfasında pompa debisi, toprak nem sensörü,
+  100 g toprak su tutma, filtre kontrolü ve ADS1115/multimetre denemeleri;
+  ortalama ve standart sapma kendiliğinden hesaplanır.
+- **Elektrotlar:** `/electrodes` sayfasında malzeme, ölçü, temas alanı, kütle
+  kaybı, oksitlenme notu, fotoğraf ve değiştirme geçmişi.
+- **Günlük:** `/journal` sayfasında yapılacaklar, gözlem, sorun ve müdahaleler,
+  fotoğraflar, günün tamamlanan ve eksik ölçümleri.
+- **Bildirimler:** `/notifications` sayfası açıldığında o anki durum hesaplanır;
+  e-posta veya telefon bildirimi gönderilmez. Eşiği girilmemiş kural
+  "ayarlanmadı" görünür.
+- **Raporlar:** `/reports` sayfasında günlük ve haftalık rapor, Excel, CSV,
+  yazdırma görünümünden PDF ve en fazla 24 saatlik ham veri.
+- **Düzeltme geçmişi:** `/reports/corrections` her düzenleme ve silmeyi eski ve
+  yeni sayılarla listeler; serbest metinlerin yalnızca değiştiği yazılır.
+- **Açık, koyu ve sistem teması.**
 - **Demo / Canlı görünümü:** üst çubuktaki düğmeyle sentetik demo serisi ile
   veritabanındaki gerçek ölçümler arasında geçiş; cihaz verisi her iki
   görünümde de kaydedilir.
@@ -486,30 +503,23 @@ tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve ü
   Vercel'in birden çok örneği/soğuk başlangıcı sayaçları sıfırlayabilir.
   Kalıcı ve global sınır için Upstash Redis kullanın.
 - **Tek cihaz varsayılır.** Panel `DEVICE_ID` ile tek bir cihazı izler;
-  çoklu cihaz yönetimi ve kullanıcı hesabı yoktur.
-- **Elektrot bantları görecelidir.** Bakır/çinko gerilimi toprak nemi,
+  çoklu cihaz yönetimi ve kullanıcı hesabı yoktur. Kimlik değişirse eski
+  kimlikle gelen ölçümler saklanır ama sitede görünmez.
+- **0 mV "okunamadı" sayılır.** Cihaz okuyamadığı kanal için tam 0 gönderir;
+  bu değerler ortalamalara katılmaz, ham veride durur.
+- **Elektrot gerilimi görecelidir.** Bakır/çinko gerilimi toprak nemi,
   tuzluluk, sıcaklık ve elektrot yüzeyine göre değişir; değerler laboratuvar
   ölçümü değil, deneysel karşılaştırmadır.
 - **Firmware varsayılan olarak sertifika doğrulamaz.** `setInsecure()`
   bağlantıyı şifreler ama sunucu kimliğini doğrulamaz; CA sabitleme adımları
   firmware README'sindedir.
 
-## Henüz yapılmayanlar
-
-- Laboratuvar sonuçlarının gerilimle karşılaştırılması
-- Uygulama içinden sensör ve elektrot kalibrasyonu
-- Saksı başına toprak nemi ve toprak sıcaklığı
-- Tartım, sulama ve laboratuvar kayıtlarının tam listesinin CSV olarak dışa
-  aktarılması
-- Pompanın uygulamadan veya cihazdan çalıştırılması. Bu bilerek yoktur; pompa
-  yalnızca fiziksel düğmesiyle çalışır.
-
 ## Klasör yapısı
 
 ```text
 src/app            sayfalar ve API route'ları
 src/components     panel bileşenleri
-src/lib            veri, demo, biçimlendirme ve eşikler
+src/lib            veri, demo, biçimlendirme ve hesaplar
 prisma             şema ve migration'lar
 scripts            düzenleme parolası hash betiği
 tests              Node test dosyaları

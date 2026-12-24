@@ -13,6 +13,7 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
+import { inputClass, secondaryButtonClass } from "@/components/form-classes";
 import { cn } from "@/lib/cn";
 import { WEIGHTS_HEADING_ID } from "./forms";
 
@@ -27,12 +28,6 @@ export type WriteResult =
       message: string;
       fieldErrors: FieldErrors;
     };
-
-export const secondaryButtonClass =
-  "inline-flex h-10 items-center justify-center rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-ink transition-colors hover:border-[#a1a1aa] disabled:opacity-60";
-
-export const inputClass =
-  "mt-1.5 block w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-base text-ink transition-colors hover:border-[#a1a1aa] aria-invalid:border-[#b91c1c]";
 
 // Without a limit a stalled connection would keep the dialog locked.
 const JSON_TIMEOUT_MS = 30_000;
@@ -242,7 +237,7 @@ export function WriteDialog({
         {/* Outside the form: screen readers may hold back changes in a busy region. */}
         <div className={cn((failure || recovery) && "border-b border-line px-4 py-3 sm:px-5")}>
           <div role="alert" className="space-y-1 text-sm">
-            {failure ? <p className="text-[#b91c1c]">{failure.message}</p> : null}
+            {failure ? <p className="text-danger">{failure.message}</p> : null}
             {isStale && !danger ? (
               <p className="text-ink">
                 Yazdıklarınız duruyor. Güncel kaydı yüklerseniz bu pencere kapanır ve
@@ -306,8 +301,10 @@ export function WriteDialog({
               type="submit"
               disabled={pending}
               className={cn(
-                "h-10 rounded-lg px-3.5 text-sm font-medium text-white transition-colors disabled:opacity-60",
-                danger ? "bg-[#b91c1c] hover:bg-[#991b1b]" : "bg-ink hover:bg-[#3f3f46]",
+                "h-10 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:opacity-60",
+                danger
+                  ? "bg-danger-solid text-on-danger hover:bg-danger-solid-hover"
+                  : "bg-ink text-on-ink hover:bg-ink-hover",
               )}
             >
               {pending ? pendingLabel : submitLabel}
@@ -361,7 +358,7 @@ export function Field({
         </p>
       ) : null}
       {error ? (
-        <p id={`${id}-error`} className="mt-1 text-sm text-[#b91c1c]">
+        <p id={`${id}-error`} className="mt-1 text-sm text-danger">
           {error}
         </p>
       ) : null}

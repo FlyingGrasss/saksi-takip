@@ -244,6 +244,38 @@ function storedValue(parameter: LabParameterDto): Pick<LabFormParameter, "value"
   return { value: shown, stored: { shown, numericValue, textValue } };
 }
 
+const isMainKey = (key: string) => labParameterMeta(key)?.group === "main";
+
+/** True when a parameter outside the main group is filled in or was added. */
+export function hasOtherLabValues({ parameters }: LabFormState): boolean {
+  return parameters.some((item) => item.custom || (!isMainKey(item.key) && item.value.trim() !== ""));
+}
+
+/** True when an error belongs to a parameter outside the main group. */
+export function hasOtherLabErrors(errors: LabFormErrors): boolean {
+  return Object.keys(errors).some((name) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 && !isMainKey(name.slice(0, dot));
+  });
+}
+
+/** Three percentages rounded to whole numbers can miss 100 by this much. */
+const TEXTURE_SUM_TOLERANCE = 1.5;
+
+/** Sand + silt + clay when all three are percentages and miss 100, else null. */
+export function textureSumOff({ parameters }: LabFormState): number | null {
+  let sum = 0;
+  for (const key of ["sand", "silt", "clay"]) {
+    const item = parameters.find((parameter) => parameter.key === key);
+    if (!item || item.unit.trim() !== "%") return null;
+    const value = parseDecimal(item.value, { integerDigits: 12, fractionDigits: 8 });
+    if (value === null) return null;
+    sum += Number(value);
+  }
+  const rounded = Math.round(sum * 100) / 100;
+  return Math.abs(rounded - 100) > TEXTURE_SUM_TOLERANCE ? rounded : null;
+}
+
 export function newCustomParameter(method = ""): LabFormParameter {
   return { key: createCustomKey(), custom: true, label: "", value: "", unit: "", method };
 }

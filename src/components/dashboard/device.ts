@@ -1,9 +1,6 @@
 import { formatNumber } from "@/lib/format";
 import type { DeviceState } from "@/lib/types";
 
-/** Also the "Gecikmeli" limit of the live stream, so both always agree. */
-export const OFFLINE_AFTER_SECONDS = 120;
-
 const UNKNOWN = "Bilinmiyor";
 const NOT_FITTED = "Parça takılı olmayabilir";
 const NOT_SENT = "Cihaz bu bilgiyi göndermedi";
@@ -16,7 +13,7 @@ export type DeviceRow = {
 };
 
 export type DeviceView = {
-  /** "unknown" when the panel itself cannot reach the server. */
+  /** "unknown" when the panel cannot reach the server or the settings. */
   connection: "online" | "offline" | "unknown";
   rows: DeviceRow[];
 };
@@ -47,16 +44,19 @@ export function deviceView(
   device: Extract<DeviceState, { status: "ready" }>,
   ageSeconds: number,
   streamLost: boolean,
+  /** From the settings, as in the notifications; null when they could not be read. */
+  offlineAfterSeconds: number | null,
 ): DeviceView {
-  const connection = streamLost
+  const connection = streamLost || offlineAfterSeconds === null
     ? "unknown"
-    : ageSeconds > OFFLINE_AFTER_SECONDS
+    : ageSeconds > offlineAfterSeconds
       ? "offline"
       : "online";
   // Readings can keep coming without a status, so its age is judged separately.
   const statusAge =
     device.statusSeconds === null ? 0 : device.statusSeconds + ageSeconds - device.lastSeenSeconds;
-  const isCurrent = connection === "online" && statusAge <= OFFLINE_AFTER_SECONDS;
+  const isCurrent =
+    connection === "online" && offlineAfterSeconds !== null && statusAge <= offlineAfterSeconds;
   const rows = [
     wifiRow(device.wifiRssi),
     partRow("SD kart", device.sdOk, "Çalışıyor", "Hata var"),

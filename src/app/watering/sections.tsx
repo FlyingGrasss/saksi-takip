@@ -4,6 +4,7 @@ import { formatAmount, formatWeighTime } from "@/app/pots/[id]/forms";
 import { Card, Pill, Stat } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { PotSummary } from "@/lib/experiment/pots";
+import type { PumpEstimate } from "@/lib/settings/pump-estimate";
 import type { CalibrationPage } from "@/lib/watering/calibrations";
 import type { WateringDto } from "@/lib/watering/contracts";
 import {
@@ -37,7 +38,7 @@ export type Loaded<T> = { ok: true; data: T } | { ok: false };
 
 const bodyClass = "px-4 py-4 text-sm sm:px-5";
 const linkClass =
-  "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-[#a1a1aa]";
+  "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-line-hover";
 
 function SectionHeader({
   title,
@@ -60,7 +61,7 @@ function SectionHeader({
 
 function LoadError({ message }: { message: string }) {
   return (
-    <p role="alert" className={cn(bodyClass, "text-[#b91c1c]")}>
+    <p role="alert" className={cn(bodyClass, "text-danger")}>
       {message} Sayfayı yenileyip tekrar deneyin.
     </p>
   );
@@ -121,25 +122,27 @@ const NEED_PILL = {
   unknown: { tone: "neutral", label: NO_DATA },
 } as const;
 
-function pumpTime(deficitMl: number | null, flow: Loaded<FlowStats | null>): string {
+function pumpTime(deficitMl: number | null, estimate: Loaded<PumpEstimate | null>): string {
   if (deficitMl === null) return NO_DATA;
   if (deficitMl === 0) return "Gerekmiyor";
-  if (!flow.ok) return NOT_LOADED;
-  if (flow.data === null) return "Debi denemesi yok";
-  const seconds = pumpSecondsFor(deficitMl, flow.data.mean);
+  if (!estimate.ok) return NOT_LOADED;
+  if (estimate.data === null) return "Debi denemesi yok";
+  const { source, mlPerSecond, rough } = estimate.data;
+  const seconds = pumpSecondsFor(deficitMl, mlPerSecond);
   if (seconds === null) return NO_DATA;
-  return `≈ ${formatDuration(seconds)}${flow.data.rough ? " (kaba tahmin)" : ""}`;
+  const label = source === "manual" ? " (elle girilen debi)" : rough ? " (kaba tahmin)" : "";
+  return `≈ ${formatDuration(seconds)}${label}`;
 }
 
 function PotRow({
   pot,
   label,
-  flow,
+  estimate,
   totals,
 }: {
   pot: PotSummary;
   label: string;
-  flow: Loaded<FlowStats | null>;
+  estimate: Loaded<PumpEstimate | null>;
   totals: Loaded<PotWateringTotal[]>;
 }) {
   const need = NEED_PILL[waterNeed(pot.waterDeficitMl)];
@@ -172,7 +175,7 @@ function PotRow({
             "Eksik su",
             pot.waterDeficitMl === null ? NO_DATA : `${formatAmount(pot.waterDeficitMl)} mL`,
           ],
-          ["Tahmini pompa süresi", pumpTime(pot.waterDeficitMl, flow)],
+          ["Tahmini pompa süresi", pumpTime(pot.waterDeficitMl, estimate)],
           ["Son sulama", last],
         ]}
       />
@@ -186,12 +189,12 @@ function PotRow({
 export function NeedSection({
   pots,
   labels,
-  flow,
+  estimate,
   totals,
 }: {
   pots: Loaded<PotSummary[]>;
   labels: Map<number, string>;
-  flow: Loaded<FlowStats | null>;
+  estimate: Loaded<PumpEstimate | null>;
   totals: Loaded<PotWateringTotal[]>;
 }) {
   return (
@@ -201,9 +204,17 @@ export function NeedSection({
         <div className="space-y-3 px-4 py-4 sm:px-5">
           <p className="text-sm text-muted">
             Eksik su, hedef ağırlıktan son tartımın çıkarılmasıyla bulunur (1 g = 1 mL). Eksik 0
-            mL’den büyükse “Sulama gerekli” yazar. Süre, eksik suyun son {FLOW_TRIAL_COUNT} denemenin
-            ortalama debisine bölünmesidir.
+            mL’den büyükse “Sulama gerekli” yazar. Süre, eksik suyun{" "}
+            {estimate.ok && estimate.data?.source === "manual"
+              ? "ayarlarda elle girilen debiye"
+              : `son ${FLOW_TRIAL_COUNT} denemenin ortalama debisine`}{" "}
+            bölünmesidir.
           </p>
+          {estimate.ok ? null : (
+            <p role="alert" className="text-sm text-danger">
+              Tahmini pompa süresi yüklenemedi. Sayfayı yenileyip tekrar deneyin.
+            </p>
+          )}
           <p className="text-sm text-ink">
             Pompa bu sayfadan çalıştırılamaz, yalnızca cihazdaki düğmeyle çalışır.
           </p>
@@ -213,7 +224,7 @@ export function NeedSection({
                 key={pot.id}
                 pot={pot}
                 label={labels.get(pot.id) ?? `Kanal ${pot.id}`}
-                flow={flow}
+                estimate={estimate}
                 totals={totals}
               />
             ))}
@@ -241,7 +252,7 @@ function PotFilter({ options, query }: { options: PotOption[]; query: WateringQu
                 "inline-flex min-h-9 max-w-full items-center rounded-lg border px-3 py-1 text-xs font-medium transition-colors [overflow-wrap:anywhere]",
                 id === query.pot
                   ? "border-ink bg-subtle text-ink"
-                  : "border-line text-muted hover:border-[#a1a1aa] hover:text-ink",
+                  : "border-line text-muted hover:border-line-hover hover:text-ink",
               )}
             >
               {label}
@@ -435,11 +446,13 @@ export function TotalsSection({
 
 export function CalibrationSection({
   flow,
+  estimate,
   trials,
   query,
   csrfToken,
 }: {
   flow: Loaded<FlowStats | null>;
+  estimate: Loaded<PumpEstimate | null>;
   trials: Loaded<CalibrationPage>;
   query: WateringQuery;
   csrfToken: string | null;
@@ -449,11 +462,23 @@ export function CalibrationSection({
       <SectionHeader title="Pompa debisi" id={CALIBRATIONS_HEADING_ID}>
         {csrfToken ? <AddCalibrationButton csrfToken={csrfToken} /> : null}
       </SectionHeader>
+      {estimate.ok && estimate.data?.source === "manual" ? (
+        <p className={cn(bodyClass, "border-b border-line text-ink")}>
+          <span className="font-semibold">
+            Elle girilen debi: {formatFlow(estimate.data.mlPerSecond)} mL/sn.
+          </span>{" "}
+          Tahmini süre, denemeler yerine{" "}
+          <Link href="/settings" className="underline underline-offset-2">
+            ayarlardaki
+          </Link>{" "}
+          bu değeri kullanır.
+        </p>
+      ) : null}
       {flow.ok ? (
         <div className="space-y-3 px-4 py-4 sm:px-5">
           <p className="text-sm text-muted">
-            Tahmin, son {FLOW_TRIAL_COUNT} denemenin ortalamasını kullanır. {MIN_RELIABLE_TRIALS}{" "}
-            denemeden azsa kaba tahmindir. Deneme yoksa süre hesaplanmaz.
+            Elle debi girilmemişse tahmin, son {FLOW_TRIAL_COUNT} denemenin ortalamasını kullanır.{" "}
+            {MIN_RELIABLE_TRIALS} denemeden azsa kaba tahmindir. İkisi de yoksa süre hesaplanmaz.
           </p>
           {flow.data ? (
             <>

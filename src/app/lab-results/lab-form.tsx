@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -28,6 +29,8 @@ import {
   LAB_SAMPLES,
   describeLabRequest,
   failureOutcome,
+  hasOtherLabErrors,
+  hasOtherLabValues,
   labFormFields,
   labFormState,
   newCustomParameter,
@@ -35,6 +38,7 @@ import {
   planLabCreate,
   sameLabRequest,
   settleLabCreate,
+  textureSumOff,
   toFormErrors,
   validateLabForm,
   type LabFormErrors,
@@ -47,12 +51,14 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { loadLabResult, sendLabRequest } from "./send";
 import { controlClass, primaryButton, secondaryButton } from "./styles";
 
-const GROUPS = Object.keys(LAB_GROUP_LABELS) as LabParameterGroup[];
+const OTHER_GROUPS = (Object.keys(LAB_GROUP_LABELS) as LabParameterGroup[]).filter(
+  (group) => group !== "main",
+);
 const labelClass = "text-xs font-medium text-ink";
 
 function FieldError({ id, message }: { id: string; message?: string }) {
   return message ? (
-    <p id={id} className="mt-1 text-xs text-[#b91c1c]">
+    <p id={id} className="mt-1 text-xs text-danger">
       {message}
     </p>
   ) : null;
@@ -158,7 +164,7 @@ function ParameterFields({
           type="button"
           onClick={onRemove}
           aria-label={`${parameter.label || "Yeni parametre"}: parametreyi kaldır`}
-          className="mt-2 min-h-8 text-xs font-medium text-[#b91c1c] underline underline-offset-2"
+          className="mt-2 min-h-8 text-xs font-medium text-danger underline underline-offset-2"
         >
           Parametreyi kaldır
         </button>
@@ -230,6 +236,7 @@ export function LabForm({
 
   const [initial] = useState(() => reopened?.state ?? labFormState(result));
   const [state, setState] = useState<LabFormState>(initial);
+  const [othersOpen, setOthersOpen] = useState(() => hasOtherLabValues(initial));
   const [commonMethod, setCommonMethod] = useState("");
   const [textKeyboard, setTextKeyboard] = useState(false);
   const [file, setFile] = useState<File | null>(reopened?.file ?? null);
@@ -261,6 +268,12 @@ export function LabForm({
     const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     (invalid ?? submitRef.current)?.focus();
   }, [errors, notice, sending]);
+
+  /** Opens the closed section with the error, so the invalid field can take the focus. */
+  const showErrors = (found: LabFormErrors) => {
+    setErrors(found);
+    if (hasOtherLabErrors(found)) setOthersOpen(true);
+  };
 
   const update = (change: Partial<LabFormState>) =>
     setState((current) => ({ ...current, ...change }));
@@ -387,7 +400,7 @@ export function LabForm({
       // A login in another tab replaced the token; this only fetches the new one.
       router.refresh();
     }
-    setErrors(next);
+    showErrors(next);
   };
 
   /** Shows what is wrong with the draft; true when it can be sent. */
@@ -395,7 +408,7 @@ export function LabForm({
     const { errors: found } = validateLabForm(state, file !== null || (hasAsset && !removeAsset));
     if (file && file.size > MAX_FILE_BYTES) found.file = "Dosya en fazla 4 MB olabilir.";
     if (Object.keys(found).length === 0) return true;
-    setErrors(found);
+    showErrors(found);
     return false;
   };
 
@@ -446,6 +459,31 @@ export function LabForm({
 
   const customParameters = state.parameters.filter((item) => item.custom);
   const byKey = new Map(state.parameters.map((item) => [item.key, item]));
+  const textureSum = textureSumOff(state);
+  const groupFields = (group: LabParameterGroup) =>
+    LAB_PARAMETERS.filter((meta) => meta.group === group).map((meta) => {
+      const parameter = byKey.get(meta.key);
+      return parameter ? (
+        <Fragment key={meta.key}>
+          <ParameterFields
+            parameter={parameter}
+            errors={errors}
+            textKeyboard={textKeyboard}
+            onChange={(change) => updateParameter(meta.key, change)}
+          />
+          {meta.key === "clay" ? (
+            <div role="status">
+              {textureSum !== null ? (
+                <p className="mb-3 rounded-lg border border-warn-line bg-warn-surface px-3 py-2 text-xs text-warn-strong">
+                  Kum, silt ve kil toplamı %{textureSum.toLocaleString("tr-TR")}. Genellikle 100
+                  olur; rapordaki değerleri kontrol edin. Yine de kaydedebilirsiniz.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </Fragment>
+      ) : null;
+    });
   const hasFieldErrors = Object.keys(errors).some((key) => key !== "form");
   const summary =
     errors.form ?? (hasFieldErrors ? "İşaretli alanları düzeltip tekrar deneyin." : null);
@@ -467,7 +505,7 @@ export function LabForm({
       {reopened && unresolved ? (
         <section
           aria-labelledby={`${id}-unresolved`}
-          className="mt-4 rounded-lg border border-[#f0dfb9] bg-[#fdf8ec] px-3 py-3 text-sm text-[#854d0e]"
+          className="mt-4 rounded-lg border border-warn-line bg-warn-surface px-3 py-3 text-sm text-warn-strong"
         >
           <h3 id={`${id}-unresolved`} className="font-semibold">
             Önceki kayıt ulaşmış olabilir
@@ -554,7 +592,7 @@ export function LabForm({
           </h3>
           <p
             id={`${id}-privacy`}
-            className="mt-2 rounded-lg border border-[#f0dfb9] bg-[#fdf8ec] px-3 py-2 text-xs text-[#854d0e]"
+            className="mt-2 rounded-lg border border-warn-line bg-warn-surface px-3 py-2 text-xs text-warn-strong"
           >
             Yüklenen raporları herkes indirebilir. Yüklemeden önce ad, telefon ve adres gibi kişisel
             bilgileri rapordan çıkarın.
@@ -656,66 +694,69 @@ export function LabForm({
             “&lt;0,5” gibi değerler için metin klavyesi kullan
           </label>
 
-          {GROUPS.map((group) => (
-            <div key={group} className="mt-5">
-              <h4 className="mb-2 text-xs font-semibold text-muted">{LAB_GROUP_LABELS[group]}</h4>
-              {LAB_PARAMETERS.filter((meta) => meta.group === group).map((meta) => {
-                const parameter = byKey.get(meta.key);
-                return parameter ? (
-                  <ParameterFields
-                    key={meta.key}
-                    parameter={parameter}
-                    errors={errors}
-                    textKeyboard={textKeyboard}
-                    onChange={(change) => updateParameter(meta.key, change)}
-                  />
-                ) : null;
-              })}
-            </div>
-          ))}
-
           <div className="mt-5">
-            <h4 className="mb-2 text-xs font-semibold text-muted">Özel parametreler</h4>
-            {customParameters.map((parameter) => (
-              <ParameterFields
-                key={parameter.key}
-                parameter={parameter}
-                errors={errors}
-                textKeyboard={textKeyboard}
-                onChange={(change) => updateParameter(parameter.key, change)}
-                onRemove={() => {
-                  update({ parameters: state.parameters.filter((item) => item !== parameter) });
-                  addRef.current?.focus();
-                }}
-              />
-            ))}
-            <button
-              ref={addRef}
-              type="button"
-              disabled={state.parameters.length >= MAX_LAB_PARAMETERS}
-              onClick={() =>
-                update({
-                  parameters: [...state.parameters, newCustomParameter(commonMethod.trim())],
-                })
-              }
-              className={secondaryButton}
-            >
-              Özel parametre ekle
-            </button>
+            <h4 className="mb-2 text-xs font-semibold text-muted">{LAB_GROUP_LABELS.main}</h4>
+            {groupFields("main")}
           </div>
+
+          <details
+            open={othersOpen}
+            onToggle={(event) => setOthersOpen(event.currentTarget.open)}
+            className="mt-4 border-t border-line pt-2"
+          >
+            <summary className="cursor-pointer py-2 text-sm font-medium text-ink">
+              Diğer parametreler
+            </summary>
+            {OTHER_GROUPS.map((group) => (
+              <div key={group} className="mt-3">
+                <h4 className="mb-2 text-xs font-semibold text-muted">{LAB_GROUP_LABELS[group]}</h4>
+                {groupFields(group)}
+              </div>
+            ))}
+
+            <div className="mt-3">
+              <h4 className="mb-2 text-xs font-semibold text-muted">Özel parametreler</h4>
+              {customParameters.map((parameter) => (
+                <ParameterFields
+                  key={parameter.key}
+                  parameter={parameter}
+                  errors={errors}
+                  textKeyboard={textKeyboard}
+                  onChange={(change) => updateParameter(parameter.key, change)}
+                  onRemove={() => {
+                    update({ parameters: state.parameters.filter((item) => item !== parameter) });
+                    addRef.current?.focus();
+                  }}
+                />
+              ))}
+              <button
+                ref={addRef}
+                type="button"
+                disabled={state.parameters.length >= MAX_LAB_PARAMETERS}
+                onClick={() =>
+                  update({
+                    parameters: [...state.parameters, newCustomParameter(commonMethod.trim())],
+                  })
+                }
+                className={secondaryButton}
+              >
+                Özel parametre ekle
+              </button>
+            </div>
+          </details>
         </section>
       </fieldset>
 
       <div role="status">
         {notice ? (
-          <p className="mt-5 rounded-lg border border-[#cde9d5] bg-[#f0faf3] px-3 py-2 text-sm text-[#166534]">
+          <p className="mt-5 rounded-lg border border-ok-line bg-ok-surface px-3 py-2 text-sm text-ok">
             {notice}
           </p>
         ) : null}
       </div>
       <div role="alert">
         {summary ? (
-          <p className="mt-5 rounded-lg border border-[#f3cfcf] bg-[#fdf2f2] px-3 py-2 text-sm text-[#b91c1c]">
+          <p className="mt-5 rounded-lg border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger">
             {summary}
             {recovery === "login" ? (
               <>

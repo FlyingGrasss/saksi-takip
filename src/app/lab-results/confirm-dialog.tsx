@@ -81,7 +81,7 @@ export function ConfirmDialog({
         {description}
       </p>
       <div role="alert">
-        {error ? <p className="mt-3 text-sm text-[#b91c1c]">{error}</p> : null}
+        {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
       </div>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} disabled={pending} className={secondaryButton}>

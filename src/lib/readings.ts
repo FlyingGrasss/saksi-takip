@@ -2,7 +2,7 @@ import "server-only";
 
 import { buildDemoReadings, demoStepMinutes } from "./demo";
 import { POTS } from "./pots";
-import type { RangeMinutes, Reading, Snapshot } from "./types";
+import type { RangeMinutes, Reading, SensorKey, Snapshot, StampedValue } from "./types";
 
 // One stored sample every 5 s would be 120k rows for 7 days, so the series is
 // time-bucketed in Postgres. The buckets stay well under the chart's point budget.
@@ -91,6 +91,7 @@ export async function getSnapshot(
   const since = new Date(Date.now() - rangeMinutes * 60_000);
   const bucketSeconds = STEP_MINUTES[rangeMinutes] * 60;
 
+  // The device sends exactly 0 mV for a channel it could not read, so buckets skip it.
   const [buckets, newest] = await Promise.all([
     prisma.$queryRaw<BucketRow[]>`
       SELECT
@@ -106,12 +107,12 @@ export async function getSnapshot(
         AVG("soilMoisture")::float8 AS "soilMoisture",
         AVG("airTempC")::float8 AS "airTempC",
         AVG("airHumidity")::float8 AS "airHumidity",
-        AVG("electrodeMv"[1])::float8 AS e1,
-        AVG("electrodeMv"[2])::float8 AS e2,
-        AVG("electrodeMv"[3])::float8 AS e3,
-        AVG("electrodeMv"[4])::float8 AS e4,
-        AVG("electrodeMv"[5])::float8 AS e5,
-        AVG("electrodeMv"[6])::float8 AS e6
+        AVG(NULLIF("electrodeMv"[1], 0))::float8 AS e1,
+        AVG(NULLIF("electrodeMv"[2], 0))::float8 AS e2,
+        AVG(NULLIF("electrodeMv"[3], 0))::float8 AS e3,
+        AVG(NULLIF("electrodeMv"[4], 0))::float8 AS e4,
+        AVG(NULLIF("electrodeMv"[5], 0))::float8 AS e5,
+        AVG(NULLIF("electrodeMv"[6], 0))::float8 AS e6
       FROM readings
       WHERE "deviceId" = ${id}
         AND "recordedAt" >= (${since}::timestamptz AT TIME ZONE 'UTC')
@@ -157,6 +158,43 @@ export async function getSnapshot(
     latest,
     lastSeenSeconds,
   };
+}
+
+const SENSOR_KEYS: readonly SensorKey[] = ["soilTempC", "soilMoisture", "airTempC", "airHumidity"];
+
+/**
+ * The newest stored value of each sensor that the latest reading lacks, up to 24
+ * hours before it. For the page render only, never for the 5 s poll: a sensor
+ * that is not fitted makes this read a whole day of rows. Electrode channels are
+ * not looked up because ingest accepts only six numbers.
+ */
+export async function getEarlierValues(
+  latest: Reading | null,
+): Promise<Partial<Record<SensorKey, StampedValue>>> {
+  const found: Partial<Record<SensorKey, StampedValue>> = {};
+  if (!latest) return found;
+  const missing = SENSOR_KEYS.filter((key) => !Number.isFinite(latest[key]));
+  if (missing.length === 0) return found;
+
+  const { prisma } = await import("./db");
+  const before = new Date(latest.recordedAt);
+  const since = new Date(before.getTime() - 24 * 3_600_000);
+  for (const key of missing) {
+    const row = await prisma.reading.findFirst({
+      where: { deviceId: deviceId(), recordedAt: { gte: since, lt: before }, [key]: { not: null } },
+      orderBy: { recordedAt: "desc" },
+      select: {
+        recordedAt: true,
+        soilTempC: true,
+        soilMoisture: true,
+        airTempC: true,
+        airHumidity: true,
+      },
+    });
+    const value = row?.[key];
+    if (row && typeof value === "number") found[key] = { value, at: row.recordedAt.toISOString() };
+  }
+  return found;
 }
 
 function csvNumber(value: number | null | undefined) {

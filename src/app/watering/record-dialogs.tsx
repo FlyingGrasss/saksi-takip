@@ -5,12 +5,12 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import { isAmbiguousStatus } from "@/app/pots/[id]/forms";
 import {
   WriteDialog,
-  secondaryButtonClass,
   sendWrite,
   type FieldErrors,
   type Recovery,
   type WriteResult,
 } from "@/app/pots/[id]/write-dialog";
+import { secondaryButtonClass } from "@/components/form-classes";
 import { cn } from "@/lib/cn";
 import { planCreate, sameFields } from "./forms";
 
@@ -49,7 +49,7 @@ export function AddRecord<F extends object>({
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {unconfirmed && !open ? <p className="text-sm text-[#a16207]">{unconfirmedText}</p> : null}
+      {unconfirmed && !open ? <p className="text-sm text-warn">{unconfirmedText}</p> : null}
       <button
         ref={openerRef}
         type="button"
@@ -251,7 +251,7 @@ export function RecordActions<R extends EditableRecord>({
         type="button"
         onClick={() => setOpen("delete")}
         aria-label={`Sil: ${change.summary}`}
-        className={cn(secondaryButtonClass, "text-[#b91c1c]")}
+        className={cn(secondaryButtonClass, "text-danger")}
       >
         Sil
       </button>

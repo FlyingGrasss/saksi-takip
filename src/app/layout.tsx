@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { cookies } from "next/headers";
 import "./globals.css";
 import { AppShell } from "@/components/shell";
+import { parseTheme, THEME_COOKIE, themeColor } from "@/lib/theme";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -39,21 +41,30 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = {
-  themeColor: "#ffffff",
-  width: "device-width",
-  initialScale: 1,
-  viewportFit: "cover",
-};
+async function savedTheme() {
+  return parseTheme((await cookies()).get(THEME_COOKIE)?.value);
+}
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export async function generateViewport(): Promise<Viewport> {
+  return {
+    themeColor: themeColor(await savedTheme()),
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+  };
+}
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const theme = await savedTheme();
+
   return (
     <html
       lang="tr"
+      data-theme={theme === "system" ? undefined : theme}
       className={`${geistSans.variable} ${geistMono.variable} h-full`}
     >
-      <body className="flex min-h-full flex-col bg-white">
-        <AppShell>{children}</AppShell>
+      <body className="flex min-h-full flex-col bg-canvas">
+        <AppShell theme={theme}>{children}</AppShell>
       </body>
     </html>
   );

@@ -318,7 +318,7 @@ Her örnekte şuna benzer satırlar görürsünüz:
 5. Firmware her istekte `x-device-token: <INGEST_TOKEN>` başlığını ve
    `Content-Type: application/json` başlığını gönderir. Token'ı URL'ye
    koymayın.
-6. `secrets.h` içindeki `DEVICE_ID` (varsayılan `esp32-main`), Vercel'deki
+6. `saksi_takip.ino` içindeki `DEVICE_ID` (varsayılan `esp32-main`), Vercel'deki
    `DEVICE_ID` ile aynı olmalıdır. Farklı bir kimlik gönderilirse sunucu
    `409 device_mismatch` döner; ölçüm kaydedilmez.
 

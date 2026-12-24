@@ -63,12 +63,12 @@ export function LoginForm({ target }: { target: string }) {
         maxLength={256}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? "editor-password-error" : undefined}
-        className="mt-1.5 block h-10 w-full rounded-lg border border-line bg-surface px-3 text-base text-ink transition-colors hover:border-[#a1a1aa]"
+        className="mt-1.5 block h-10 w-full rounded-lg border border-line bg-surface px-3 text-base text-ink transition-colors hover:border-line-hover"
       />
 
       <div role="alert">
         {error ? (
-          <p id="editor-password-error" className="mt-2 text-sm text-[#b91c1c]">
+          <p id="editor-password-error" className="mt-2 text-sm text-danger">
             {error}
           </p>
         ) : null}
@@ -77,7 +77,7 @@ export function LoginForm({ target }: { target: string }) {
       <button
         type="submit"
         disabled={pending}
-        className="mt-4 h-10 w-full rounded-lg bg-ink px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#3f3f46] disabled:opacity-60"
+        className="mt-4 h-10 w-full rounded-lg bg-ink px-3.5 text-sm font-medium text-on-ink transition-colors hover:bg-ink-hover disabled:opacity-60"
       >
         {pending ? "Giriş yapılıyor…" : "Giriş yap"}
       </button>

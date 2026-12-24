@@ -31,7 +31,7 @@ model Reading {
 }
 
 // CHECK constraints, row level security and the six seeded pots live in
-// migrations/20261223000000_phase1_experiment; `db push` would skip them.
+// the migrations folder; `db push` would skip them.
 
 enum MoistureGroup {
   LOW
@@ -51,6 +51,48 @@ enum CreateReceiptKind {
   WEIGHT_ENTRY
   WATERING
   PUMP_CALIBRATION
+  CALIBRATION_TRIAL
+  ELECTRODE
+  JOURNAL_ENTRY
+  JOURNAL_TASK
+  EXPERIMENT_PHOTO
+}
+
+enum CalibrationTrialKind {
+  SOIL_MOISTURE
+  SOIL_WATER_HOLDING
+  FILTER_CONTROL
+  ADS1115_MULTIMETER
+}
+
+/// Identifiers only; they say nothing about polarity.
+enum ElectrodePosition {
+  A
+  B
+}
+
+enum JournalEntryKind {
+  OBSERVATION
+  PROBLEM
+  INTERVENTION
+}
+
+enum CorrectionAction {
+  UPDATE
+  DELETE
+}
+
+enum CorrectionEntity {
+  POT
+  LAB_RESULT
+  WEIGHT_ENTRY
+  WATERING
+  PUMP_CALIBRATION
+  SETTINGS
+  CALIBRATION_TRIAL
+  ELECTRODE
+  JOURNAL_ENTRY
+  JOURNAL_TASK
 }
 
 /// One experiment pot. `id` is the fixed electrode channel (1..6), `number` is the label.
@@ -73,6 +115,7 @@ model Pot {
   weightEntries WeightEntry[]
   waterings     Watering[]
   labResults    LabResult[]
+  electrodes    Electrode[]
   asset         ExperimentAsset?
 
   @@map("pots")
@@ -131,18 +174,26 @@ model LabParameter {
   @@map("lab_parameters")
 }
 
-/// Lab report PDF or pot photo. Exactly one owner is set.
+/// Lab report PDF or a photo. Exactly one owner is set. Electrodes and journal
+/// entries hold up to three WebP photos, told apart by `photoSlot` (1..3).
 model ExperimentAsset {
-  id          String    @id @default(uuid()) @db.Uuid
-  potId       Int?      @unique @db.SmallInt
-  labResultId String?   @unique @db.Uuid
-  mime        AssetMime
-  bytes       Bytes
-  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  id             String    @id @default(uuid()) @db.Uuid
+  potId          Int?      @unique @db.SmallInt
+  labResultId    String?   @unique @db.Uuid
+  electrodeId    String?   @db.Uuid
+  journalEntryId String?   @db.Uuid
+  photoSlot      Int?      @db.SmallInt
+  mime           AssetMime
+  bytes          Bytes
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
 
-  pot       Pot?       @relation(fields: [potId], references: [id], onDelete: Cascade)
-  labResult LabResult? @relation(fields: [labResultId], references: [id], onDelete: Cascade)
+  pot          Pot?          @relation(fields: [potId], references: [id], onDelete: Cascade)
+  labResult    LabResult?    @relation(fields: [labResultId], references: [id], onDelete: Cascade)
+  electrode    Electrode?    @relation(fields: [electrodeId], references: [id], onDelete: Cascade)
+  journalEntry JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
 
+  @@unique([electrodeId, photoSlot])
+  @@unique([journalEntryId, photoSlot])
   @@map("experiment_assets")
 }
 
@@ -224,4 +275,144 @@ model EditorLoginAttempt {
   windowStart DateTime @db.Timestamptz(3)
 
   @@map("editor_login_attempts")
+}
+
+/// The single settings row (id 1). Null means the team has not decided yet.
+/// Per-pot settings stay on `Pot`.
+model ExperimentSettings {
+  id                          Int       @id @default(1) @db.SmallInt
+  startDate                   DateTime? @db.Date
+  endDate                     DateTime? @db.Date
+  /// Plan only; the flashed firmware decides the real interval.
+  plannedSampleSeconds        Int       @default(5)
+  plannedDeviceId             String?   @db.VarChar(64)
+  pumpFlowOverrideMlPerSecond Decimal?  @db.Decimal(9, 3)
+  /// Range for the one shared moisture probe, not for a pot.
+  sharedMoistureMinPct        Decimal?  @db.Decimal(5, 2)
+  sharedMoistureMaxPct        Decimal?  @db.Decimal(5, 2)
+  voltageDeltaMv              Decimal?  @db.Decimal(8, 2)
+  voltageWindowMinutes        Int       @default(10) @db.SmallInt
+  wateringDeficitMl           Decimal   @default(0) @db.Decimal(9, 2)
+  maxWeighInAgeHours          Int       @default(24) @db.SmallInt
+  offlineAfterSeconds         Int       @default(120)
+  /// Minute of the Istanbul day; 1380 is 23:00.
+  dailyDueMinute              Int       @default(1380) @db.SmallInt
+  version                     Int       @default(1)
+  createdAt                   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@map("experiment_settings")
+}
+
+/// One calibration trial. `kind` decides which value fields are set; the rest
+/// stay null. `id` is the client operation id.
+model CalibrationTrial {
+  id              String               @id @db.Uuid
+  kind            CalibrationTrialKind
+  /// Groups comparable trials.
+  seriesLabel     String               @db.VarChar(80)
+  measuredAt      DateTime             @db.Timestamptz(3)
+  measuredBy      String               @db.VarChar(80)
+  note            String?              @db.VarChar(500)
+  dryAdcCount     Int?                 @db.SmallInt
+  wetAdcCount     Int?                 @db.SmallInt
+  /// Drained wet soil from 100 g of dry soil, without the container.
+  drainedWetSoilG Decimal?             @db.Decimal(9, 2)
+  filterMetric    String?              @db.VarChar(48)
+  filterUnit      String?              @db.VarChar(24)
+  filterBefore    Decimal?             @db.Decimal(16, 6)
+  filterAfter     Decimal?             @db.Decimal(16, 6)
+  adsChannel      Int?                 @db.SmallInt
+  adsMv           Decimal?             @db.Decimal(8, 2)
+  multimeterMv    Decimal?             @db.Decimal(8, 2)
+  version         Int                  @default(1)
+  createdAt       DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime             @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([kind, measuredAt(sort: Desc), id(sort: Desc)])
+  @@index([kind, seriesLabel, measuredAt(sort: Desc), id(sort: Desc)])
+  @@map("calibration_trials")
+}
+
+/// One fitted electrode. The migration also has a partial unique index: one
+/// electrode per pot and position while `replacedOn` is null. `id` is the client
+/// operation id.
+model Electrode {
+  id             String            @id @db.Uuid
+  potId          Int               @db.SmallInt
+  position       ElectrodePosition
+  material       String            @db.VarChar(80)
+  lengthMm       Decimal           @db.Decimal(8, 2)
+  widthMm        Decimal?          @db.Decimal(8, 2)
+  thicknessMm    Decimal?          @db.Decimal(8, 2)
+  diameterMm     Decimal?          @db.Decimal(8, 2)
+  contactAreaMm2 Decimal?          @db.Decimal(12, 3)
+  startMassG     Decimal           @db.Decimal(10, 4)
+  /// May exceed the start mass; a negative loss is a valid result.
+  endMassG       Decimal?          @db.Decimal(10, 4)
+  oxidationNote  String?           @db.VarChar(1000)
+  fittedOn       DateTime          @db.Date
+  replacedOn     DateTime?         @db.Date
+  version        Int               @default(1)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime          @default(now()) @updatedAt @db.Timestamptz(3)
+
+  pot    Pot               @relation(fields: [potId], references: [id], onDelete: Restrict)
+  assets ExperimentAsset[]
+
+  @@index([potId, position, fittedOn(sort: Desc), id(sort: Desc)])
+  @@map("electrodes")
+}
+
+/// Journal note. The Istanbul day is derived from `occurredAt`. `id` is the
+/// client operation id.
+model JournalEntry {
+  id         String           @id @db.Uuid
+  kind       JournalEntryKind
+  occurredAt DateTime         @db.Timestamptz(3)
+  recordedBy String           @db.VarChar(80)
+  body       String           @db.VarChar(2000)
+  version    Int              @default(1)
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime         @default(now()) @updatedAt @db.Timestamptz(3)
+
+  assets ExperimentAsset[]
+
+  @@index([occurredAt(sort: Desc), id(sort: Desc)])
+  @@map("journal_entries")
+}
+
+/// One task for an experiment day. `id` is the client operation id.
+model JournalTask {
+  id          String    @id @db.Uuid
+  day         DateTime  @db.Date
+  title       String    @db.VarChar(160)
+  addedBy     String    @db.VarChar(80)
+  completedAt DateTime? @db.Timestamptz(3)
+  completedBy String?   @db.VarChar(80)
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([day, createdAt, id])
+  @@map("journal_tasks")
+}
+
+/// Append-only audit trail. No relation on purpose: it outlives deleted records.
+model ExperimentCorrection {
+  id            BigInt           @id @default(autoincrement())
+  entity        CorrectionEntity
+  entityId      String           @db.VarChar(64)
+  action        CorrectionAction
+  fromVersion   Int
+  /// Null for a delete, like `after`.
+  toVersion     Int?
+  changedFields String[]
+  before        Json
+  after         Json?
+  changedAt     DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@unique([entity, entityId, fromVersion])
+  @@index([changedAt(sort: Desc), id(sort: Desc)])
+  @@map("experiment_corrections")
 }

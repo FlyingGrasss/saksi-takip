@@ -1,16 +1,15 @@
 "use client";
 
 import { AlertIcon } from "@/components/icons";
-import { AlertList, EmptyState } from "@/components/ui";
+import { EmptyState } from "@/components/ui";
 import { formatClock } from "@/lib/format";
-import { buildAlerts } from "@/lib/thresholds";
-import type { DeviceState, Snapshot } from "@/lib/types";
+import type { DeviceState, LastValid, Snapshot } from "@/lib/types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DeviceCard } from "./device-card";
 import { ElectrodeChartCard } from "./electrode-chart-card";
-import { channelNames, renameAlerts } from "./helpers";
+import { channelNames, keepLastValid } from "./helpers";
 import { LiveStatus } from "./live-status";
 import { PotGrid } from "./pot-grid";
 import type { PotProfiles } from "./profiles";
@@ -32,9 +31,15 @@ type SyncPoint = {
 export function DashboardLive({
   initialSnapshot,
   initialDevice,
+  earlierValues,
+  offlineAfterSeconds,
   pots,
 }: {
   initialSnapshot: Snapshot;
+  /** For sensors the first snapshot lacks; null when that search failed. */
+  earlierValues: Partial<LastValid> | null;
+  /** From the settings at page load; null when they could not be read. */
+  offlineAfterSeconds: number | null;
   /** Null in the demo view. */
   initialDevice: DeviceState | null;
   /** From the server render only; the poll below never reloads it. */
@@ -43,6 +48,10 @@ export function DashboardLive({
   const router = useRouter();
   const mode = initialSnapshot.mode;
   const [snapshot, setSnapshot] = useState<Snapshot>(initialSnapshot);
+  // Kept here so a value that goes missing later needs no extra query per poll.
+  const [lastValid, setLastValid] = useState<LastValid>(() =>
+    keepLastValid(earlierValues, initialSnapshot.latest),
+  );
   const [sync, setSync] = useState<SyncPoint>(() => ({
     serverTime: null,
     lastSeenSeconds: initialSnapshot.lastSeenSeconds,
@@ -92,12 +101,11 @@ export function DashboardLive({
         deviceId: payload.deviceId,
         bucketMinutes: payload.bucketMinutes,
         readings: payload.readings,
-        latest:
-          payload.latest ??
-          payload.readings[payload.readings.length - 1] ??
-          null,
+        // Never a bucket of the series: its time is not a measurement time.
+        latest: payload.latest ?? null,
         lastSeenSeconds,
       });
+      setLastValid((previous) => keepLastValid(previous, payload.latest ?? null));
       setDevice(payload.device ?? (mode === "live" ? { status: "error" } : null));
       setSync({
         serverTime: payload.serverTime ?? null,
@@ -148,18 +156,16 @@ export function DashboardLive({
 
   return (
     <div>
-      <AlertList alerts={renameAlerts(buildAlerts(snapshot.latest), names)} />
-
       {streamLost ? (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f0dfb9] bg-[#fdf8ec] px-3 py-2">
-          <p className="flex items-center gap-2 text-xs text-[#a16207]">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-line bg-warn-surface px-3 py-2">
+          <p className="flex items-center gap-2 text-xs text-warn">
             <AlertIcon className="size-3.5 shrink-0" />
             Canlı akış kesildi — son bilinen veriler gösteriliyor
           </p>
           <button
             type="button"
             onClick={retry}
-            className="rounded-md border border-[#e8d3a4] bg-surface px-2.5 py-1 text-xs font-medium text-[#854d0e] transition-colors hover:border-[#a16207]"
+            className="rounded-md border border-warn-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-warn-strong transition-colors hover:border-warn"
           >
             Yeniden dene
           </button>
@@ -173,12 +179,17 @@ export function DashboardLive({
             lastSeenSeconds={sync.lastSeenSeconds}
             syncedAt={sync.syncedAt}
             disconnected={streamLost}
+            offlineAfterSeconds={offlineAfterSeconds}
           />
         </div>
       ) : null}
 
       {snapshot.latest ? (
-        <SensorStats snapshot={snapshot} />
+        <SensorStats
+          snapshot={snapshot}
+          lastValid={lastValid}
+          lookupFailed={earlierValues === null}
+        />
       ) : (
         <EmptyState
           title="Henüz ölçüm yok"
@@ -186,7 +197,7 @@ export function DashboardLive({
         >
           <Link
             href="/setup"
-            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:border-[#a1a1aa]"
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:border-line-hover"
           >
             Kuruluma git
           </Link>
@@ -199,6 +210,7 @@ export function DashboardLive({
           syncedAt={sync.syncedAt}
           streamLost={streamLost}
           lastReadingAt={snapshot.latest?.recordedAt ?? null}
+          offlineAfterSeconds={offlineAfterSeconds}
         />
       ) : null}
 
@@ -211,7 +223,7 @@ export function DashboardLive({
         ) : null}
       </div>
       {pots.status === "error" ? <ProfilesError /> : null}
-      <PotGrid snapshot={snapshot} pots={pots} />
+      <PotGrid snapshot={snapshot} lastValid={lastValid} pots={pots} />
 
       {snapshot.latest ? (
         <ElectrodeChartCard readings={snapshot.readings} names={names} />

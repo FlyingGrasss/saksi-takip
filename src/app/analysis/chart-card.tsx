@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { seriesColor } from "@/components/chart";
 import { DownloadIcon } from "@/components/icons";
 import { Card } from "@/components/ui";
 import { toCsv, type CsvCell } from "@/lib/analysis/csv";
@@ -42,6 +43,8 @@ type PlotProps = {
 const HEIGHT = 300;
 const PAD = { left: 54, right: 14, top: 26, bottom: 44 };
 const TEXT = "#71717a";
+const SERIES_STROKE = "stroke-(color:--series)";
+const seriesStyle = (color: string) => ({ "--series": seriesColor(color) }) as CSSProperties;
 const FONT = "ui-sans-serif, system-ui, sans-serif";
 const DAY = 86_400_000;
 
@@ -139,24 +142,26 @@ function Plot({
       ref={svgRef}
       viewBox={`0 0 ${width} ${HEIGHT}`}
       height={HEIGHT}
-      className="block w-full"
+      className="block w-full fill-muted"
       role="img"
       aria-label={label}
       fontFamily={FONT}
       fontSize={11}
+      // Attributes are the light colours the PNG copy keeps; the classes only
+      // work on the page and follow the theme.
       fill={TEXT}
     >
       {niceTicks(yMin, yMax, 5).map((value) => (
         <g key={value}>
-          <line x1={PAD.left} x2={right} y1={y(value)} y2={y(value)} stroke="#f1f1f3" />
+          <line x1={PAD.left} x2={right} y1={y(value)} y2={y(value)} stroke="#f1f1f3" className="stroke-grid" />
           <text x={PAD.left - 8} y={y(value) + 4} textAnchor="end" suppressHydrationWarning>
             {tickText(value, yMax - yMin)}
           </text>
         </g>
       ))}
-      <line x1={PAD.left} x2={right} y1={bottom} y2={bottom} stroke="#d4d4d8" />
+      <line x1={PAD.left} x2={right} y1={bottom} y2={bottom} stroke="#d4d4d8" className="stroke-line-strong" />
       {kind === "event" ? (
-        <line x1={PAD.left} x2={right} y1={y(0)} y2={y(0)} stroke="#a1a1aa" />
+        <line x1={PAD.left} x2={right} y1={y(0)} y2={y(0)} stroke="#a1a1aa" className="stroke-line-hover" />
       ) : null}
       {xTicks.map((value, index) => (
         <text
@@ -184,6 +189,8 @@ function Plot({
           d={pathOf(item)}
           fill="none"
           stroke={item.color}
+          className={SERIES_STROKE}
+          style={seriesStyle(item.color)}
           strokeWidth={kind === "line" ? 1.8 : kind === "event" ? 7 : 4}
           strokeOpacity={kind === "scatter" ? 0.45 : 1}
           strokeLinecap="round"
@@ -203,6 +210,8 @@ function Plot({
             x2={x(to)}
             y2={y(slope * to + intercept)}
             stroke={item.color}
+            className={SERIES_STROKE}
+            style={seriesStyle(item.color)}
             strokeWidth={2}
           />
         );
@@ -314,7 +323,7 @@ async function renderPng(
 }
 
 const buttonClass =
-  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-[#a1a1aa] disabled:opacity-60";
+  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-line-hover disabled:opacity-60";
 
 export function ChartCard({
   title,
@@ -400,7 +409,7 @@ export function ChartCard({
       </div>
       <div className="px-4 py-4 sm:px-5">
         {filled.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#d4d4d8] bg-subtle px-4 py-10 text-center text-sm">
+          <div className="rounded-xl border border-dashed border-line-strong bg-subtle px-4 py-10 text-center text-sm">
             <p className="font-medium text-ink">Yetersiz veri</p>
             <p className="mt-1 text-muted">{emptyText}</p>
           </div>
@@ -428,14 +437,14 @@ export function ChartCard({
                       aria-pressed={shown}
                       onClick={() => toggle(item.key)}
                       className={cn(
-                        "flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-left text-xs transition-colors [overflow-wrap:anywhere] hover:border-[#a1a1aa]",
+                        "flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-left text-xs transition-colors [overflow-wrap:anywhere] hover:border-line-hover",
                         shown ? "text-ink" : "bg-subtle text-muted line-through",
                       )}
                     >
                       <span
                         aria-hidden="true"
                         className="size-2 shrink-0 rounded-[2px]"
-                        style={{ backgroundColor: shown ? item.color : "#d4d4d8" }}
+                        style={{ backgroundColor: shown ? seriesColor(item.color) : "var(--color-line-strong)" }}
                       />
                       <span className="min-w-0">{item.label}</span>
                     </button>
@@ -465,7 +474,7 @@ export function ChartCard({
               </button>
             </div>
             {failed ? (
-              <p role="alert" className="mt-2 text-xs text-[#b91c1c]">
+              <p role="alert" className="mt-2 text-xs text-danger">
                 PNG oluşturulamadı. Yeniden deneyin.
               </p>
             ) : null}

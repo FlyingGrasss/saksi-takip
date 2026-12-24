@@ -1,11 +1,11 @@
 import { POTS } from "@/lib/pots";
-import type { PotAlert, Reading } from "@/lib/types";
+import type { LastValid, Reading, SensorKey, StampedValue } from "@/lib/types";
 import type { PotProfiles } from "./profiles";
 
 export const NO_DATA = "Veri yok";
 
 /**
- * Short unique names in channel order, for the chart and the alerts. The number
+ * Short unique names in channel order, for the chart. The number
  * is editable, so live view never assumes that it equals the channel.
  */
 export function channelNames(pots: PotProfiles): string[] {
@@ -17,16 +17,6 @@ export function channelNames(pots: PotProfiles): string[] {
   });
 }
 
-/** Electrode alerts are built with channel names; show the edited numbers. */
-export function renameAlerts(alerts: PotAlert[], names: string[]): PotAlert[] {
-  return alerts.map((alert) => {
-    const pot = POTS.find((item) => alert.key.startsWith(`pot-${item.index}-`));
-    return pot
-      ? { ...alert, title: alert.title.replace(pot.name, () => names[pot.index] ?? pot.name) }
-      : alert;
-  });
-}
-
 /** Reads one electrode channel, tolerating short or malformed rows. */
 export function channelValue(
   reading: Reading | null | undefined,
@@ -34,6 +24,31 @@ export function channelValue(
 ): number | null {
   const value = reading?.electrodeMv?.[index];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Takes every valid value of the latest raw reading with that reading's time and
+ * keeps the earlier one where it has none. Never pass a series bucket: its time
+ * is not a measurement time.
+ */
+export function keepLastValid(
+  previous: Partial<LastValid> | null,
+  latest: Reading | null,
+): LastValid {
+  const stamp = (value: number | null | undefined, old: StampedValue | null | undefined) =>
+    latest && typeof value === "number" && Number.isFinite(value)
+      ? { value, at: latest.recordedAt }
+      : (old ?? null);
+  const sensor = (key: SensorKey) => stamp(latest?.[key], previous?.[key]);
+  return {
+    soilTempC: sensor("soilTempC"),
+    soilMoisture: sensor("soilMoisture"),
+    airTempC: sensor("airTempC"),
+    airHumidity: sensor("airHumidity"),
+    electrodeMv: POTS.map(({ index }) =>
+      stamp(channelValue(latest, index), previous?.electrodeMv?.[index]),
+    ),
+  };
 }
 
 /** All finite samples for one channel, oldest to newest. */

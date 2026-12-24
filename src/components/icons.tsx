@@ -43,13 +43,38 @@ export function HistoryIcon(props: IconProps) {
   );
 }
 
-export function SlidersIcon(props: IconProps) {
+export function ClipboardIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
-      <path d="M5 6h14M5 12h14M5 18h14" />
-      <circle cx="9" cy="6" r="2" fill="white" />
-      <circle cx="15" cy="12" r="2" fill="white" />
-      <circle cx="8" cy="18" r="2" fill="white" />
+      <path d="M9 5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+      <rect x="9" y="3.5" width="6" height="3.5" rx="1" />
+      <path d="M8.5 12h7M8.5 16h4.5" />
+    </svg>
+  );
+}
+
+export function SunIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" />
+    </svg>
+  );
+}
+
+export function MoonIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+    </svg>
+  );
+}
+
+export function MonitorIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3" y="4.5" width="18" height="12" rx="2" />
+      <path d="M9 20h6M12 16.5V20" />
     </svg>
   );
 }

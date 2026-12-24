@@ -21,7 +21,7 @@ import { AddWeightButton, WeightActions } from "./weight-editor";
 const NO_DATA = "Veri yok";
 
 const pageLinkClass =
-  "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-[#a1a1aa]";
+  "inline-flex h-10 items-center rounded-lg border border-line bg-surface px-3.5 font-medium text-ink transition-colors hover:border-line-hover";
 
 /** The two lists page separately, so each link keeps the other list's page. */
 const potPageHref = (potId: number, minutes: number, weightPage: number, wateringPage: number) =>
@@ -53,7 +53,7 @@ export function SectionError({ title, message }: { title: string; message: strin
   return (
     <Card>
       <SectionHeader title={title} />
-      <p role="alert" className="px-4 py-4 text-sm text-[#b91c1c] sm:px-5">
+      <p role="alert" className="px-4 py-4 text-sm text-danger sm:px-5">
         {message} Sayfayı yenileyip tekrar deneyin.
       </p>
     </Card>

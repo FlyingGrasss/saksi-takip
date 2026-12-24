@@ -110,6 +110,43 @@ test("tables list every standard parameter and append custom ones", () => {
   assert.deepEqual(groups.at(-1).rows.map((item) => item.label), ["Bor"]);
 });
 
+test("what the laboratory reports comes first and nothing was removed", () => {
+  const main = ["texture_class", "sand", "silt", "clay", "organic_matter", "ph", "ec", "lime"];
+  const others = [
+    "organic_carbon", "salinity", "n", "p", "k", "ca", "mg", "fe", "cu", "zn", "mn",
+    "field_capacity", "wilting_point", "bulk_density",
+  ];
+  const groups = lab.labTableGroups([]);
+  assert.deepEqual(groups[0].rows.map((item) => item.key), main);
+  assert.deepEqual(groups.slice(1).flatMap((group) => group.rows.map((item) => item.key)), others);
+  assert.deepEqual(lab.labFormState(null).parameters.map((item) => item.key), [...main, ...others]);
+});
+
+test("the other parameters open for their own values and errors only", () => {
+  assert.equal(lab.hasOtherLabValues(filled()), false);
+  assert.equal(lab.hasOtherLabValues(filled({ sand: { value: "40" } })), false);
+  assert.equal(lab.hasOtherLabValues(filled({ k: { value: "5" } })), true);
+  assert.equal(lab.hasOtherLabValues(filled({}, [lab.newCustomParameter()])), true);
+
+  assert.equal(lab.hasOtherLabErrors({ form: "x", sample: "x", "ec.value": "x" }), false);
+  assert.equal(lab.hasOtherLabErrors({ "k.method": "x" }), true);
+  assert.equal(lab.hasOtherLabErrors({ "custom:a.label": "x" }), true);
+});
+
+test("the texture note needs all three percentages and never blocks saving", () => {
+  const texture = (sand, silt, clay, change = {}) =>
+    filled({ sand: { value: sand }, silt: { value: silt }, clay: { value: clay, ...change } });
+  assert.equal(lab.textureSumOff(texture("40", "30", "20")), 90);
+  assert.equal(lab.textureSumOff(texture("40,5", "30,2", "35")), 105.7);
+  for (const values of [["40", "30", "30"], ["33,3", "33,3", "33,3"], ["33", "33", "33"]]) {
+    assert.equal(lab.textureSumOff(texture(...values)), null);
+  }
+  assert.equal(lab.textureSumOff(texture("40", "30", "")), null);
+  assert.equal(lab.textureSumOff(texture("40", "30", "<5")), null);
+  assert.equal(lab.textureSumOff(texture("40", "30", "20", { unit: "g/kg" })), null);
+  assert.deepEqual(lab.validateLabForm(texture("40", "30", "20"), false).errors, {});
+});
+
 test("form values become a payload the server schema accepts", () => {
   const custom = { ...lab.newCustomParameter("ICP"), label: "Bor", value: "-1,5", unit: "mg/kg" };
   const state = filled(
@@ -124,9 +161,9 @@ test("form values become a payload the server schema accepts", () => {
   assert.deepEqual(
     parsed.parameters.map((item) => [item.key, item.numericValue, item.textValue]),
     [
+      ["texture_class", null, "Killi tın"],
       ["ph", "7.25", null],
       ["p", null, "<0,5"],
-      ["texture_class", null, "Killi tın"],
       [custom.key, "-1.5", null],
     ],
   );

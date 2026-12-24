@@ -16,13 +16,12 @@ import {
   Field,
   TextField,
   WriteDialog,
-  inputClass,
-  secondaryButtonClass,
   sendWrite,
   type FieldErrors,
   type Recovery,
   type WriteResult,
 } from "./write-dialog";
+import { inputClass, secondaryButtonClass } from "@/components/form-classes";
 
 export function AddWeightButton({ potId, csrfToken }: { potId: number; csrfToken: string }) {
   const router = useRouter();
@@ -42,7 +41,7 @@ export function AddWeightButton({ potId, csrfToken }: { potId: number; csrfToken
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {unconfirmed && !open ? (
-        <p className="text-sm text-[#a16207]">Son tartımın kaydedildiği doğrulanamadı.</p>
+        <p className="text-sm text-warn">Son tartımın kaydedildiği doğrulanamadı.</p>
       ) : null}
       <button
         ref={openerRef}
@@ -212,7 +211,7 @@ export function WeightActions({
         type="button"
         onClick={() => setOpen("delete")}
         aria-label={`Sil: ${summary}`}
-        className={cn(secondaryButtonClass, "text-[#b91c1c]")}
+        className={cn(secondaryButtonClass, "text-danger")}
       >
         Sil
       </button>

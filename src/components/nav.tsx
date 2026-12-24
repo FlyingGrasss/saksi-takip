@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isExperimentPath } from "@/app/experiment/links";
 import { cn } from "@/lib/cn";
-import { ChartIcon, DropIcon, FlaskIcon, GridIcon, HistoryIcon, SlidersIcon } from "./icons";
+import { ChartIcon, ClipboardIcon, DropIcon, FlaskIcon, GridIcon, HistoryIcon } from "./icons";
 
 /** `short` fits the six-item phone bar; the full label stays its accessible name. */
 const items = [
@@ -12,13 +13,14 @@ const items = [
   { href: "/watering", label: "Sulama", Icon: DropIcon },
   { href: "/lab-results", label: "Laboratuvar", short: "Lab", Icon: FlaskIcon },
   { href: "/analysis", label: "Analiz", Icon: ChartIcon },
-  { href: "/setup", label: "Kurulum", Icon: SlidersIcon },
+  { href: "/experiment", label: "Deney", Icon: ClipboardIcon },
 ];
 
 function isActive(pathname: string, href: string) {
   if (href === "/") {
     return pathname === "/" || pathname.startsWith("/pots");
   }
+  if (href === "/experiment") return isExperimentPath(pathname);
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

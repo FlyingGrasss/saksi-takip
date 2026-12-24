@@ -1,8 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { AlertIcon } from "./icons";
-import type { PotAlert } from "@/lib/types";
 
 export function Card({
   children,
@@ -71,10 +69,10 @@ type PillTone = "neutral" | "ok" | "warn" | "danger" | "live";
 
 const pillTones: Record<PillTone, string> = {
   neutral: "border-line bg-subtle text-muted",
-  ok: "border-[#cde9d5] bg-[#f0faf3] text-[#15803d]",
-  warn: "border-[#f0dfb9] bg-[#fdf8ec] text-[#a16207]",
-  danger: "border-[#f3cfcf] bg-[#fdf2f2] text-[#b91c1c]",
-  live: "border-[#cde9d5] bg-[#f0faf3] text-[#15803d]",
+  ok: "border-ok-line bg-ok-surface text-ok",
+  warn: "border-warn-line bg-warn-surface text-warn",
+  danger: "border-danger-line bg-danger-surface text-danger",
+  live: "border-ok-line bg-ok-surface text-ok",
 };
 
 export function Pill({
@@ -105,7 +103,7 @@ export function LiveDot({ stale = false }: { stale?: boolean }) {
       aria-hidden="true"
       className={cn(
         "inline-block size-1.5 rounded-full",
-        stale ? "bg-[#a1a1aa]" : "bg-[#15803d] motion-safe:animate-pulse",
+        stale ? "bg-line-hover" : "bg-ok motion-safe:animate-pulse",
       )}
     />
   );
@@ -121,7 +119,7 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-dashed border-[#d4d4d8] bg-subtle px-6 py-10 text-center">
+    <div className="rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-10 text-center">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <p className="mx-auto mt-1 max-w-sm text-sm text-muted">{description}</p>
       {children ? <div className="mt-4 flex justify-center gap-2">{children}</div> : null}
@@ -129,48 +127,16 @@ export function EmptyState({
   );
 }
 
-export function AlertList({ alerts }: { alerts: PotAlert[] }) {
-  if (alerts.length === 0) return null;
-
-  return (
-    <section aria-label="Uyarılar" className="mb-6">
-      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-        {alerts.map((alert) => (
-          <li
-            key={alert.key}
-            className="flex items-start gap-3 bg-surface px-4 py-3"
-          >
-            <span
-              className={cn(
-                "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md",
-                alert.severity === "danger"
-                  ? "bg-[#fdf2f2] text-[#b91c1c]"
-                  : "bg-[#fdf8ec] text-[#a16207]",
-              )}
-            >
-              <AlertIcon className="size-3.5" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">{alert.title}</p>
-              <p className="text-xs text-muted">{alert.detail}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 export function DemoBanner() {
   return (
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dbe6f5] bg-[#f4f8fe] px-4 py-3">
-      <p className="text-sm text-[#1e3a8a]">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-info-line bg-info-surface px-4 py-3">
+      <p className="text-sm text-info">
         <span className="font-medium">Demo verisi.</span> Cihaz bağlanınca canlı ölçümler
         görünür.
       </p>
       <Link
         href="/setup"
-        className="text-sm font-medium text-[#1d4ed8] underline underline-offset-2"
+        className="text-sm font-medium text-info-link underline underline-offset-2"
       >
         Kuruluma bak
       </Link>

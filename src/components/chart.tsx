@@ -7,9 +7,17 @@ type ChartSeries = {
   values: number[];
 };
 
-const AXIS_TEXT_COLOR = "#71717a";
-const GRID_LINE_COLOR = "#f1f1f3";
-const BASELINE_COLOR = "#e4e4e7";
+/**
+ * The given colour in light. Dark uses the --series-* match from globals.css,
+ * or a lightened version when there is none.
+ */
+export function seriesColor(hex: string) {
+  return `var(--series-${hex.slice(1).toLowerCase()}, color-mix(in oklab, ${hex}, white var(--series-lift)))`;
+}
+
+const AXIS_TEXT_COLOR = "var(--color-muted)";
+const GRID_LINE_COLOR = "var(--color-grid)";
+const BASELINE_COLOR = "var(--color-line)";
 
 function extent(values: number[]) {
   let min = Number.POSITIVE_INFINITY;
@@ -73,12 +81,12 @@ export function Sparkline({
       <polyline
         points={points}
         fill="none"
-        stroke={color}
+        stroke={seriesColor(color)}
         strokeWidth={1.8}
         strokeLinejoin="round"
         strokeLinecap="round"
       />
-      <circle cx={last.index * stepX} cy={y(last.value)} r={2.6} fill={color} />
+      <circle cx={last.index * stepX} cy={y(last.value)} r={2.6} fill={seriesColor(color)} />
     </svg>
   );
 }
@@ -258,14 +266,14 @@ function ChartSvg({
               <polyline
                 points={points.join(" ")}
                 fill="none"
-                stroke={item.color}
+                stroke={seriesColor(item.color)}
                 strokeWidth={1.9}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
             ) : null}
             {endX !== null && endY !== null ? (
-              <circle cx={endX} cy={endY} r={2.8} fill={item.color} />
+              <circle cx={endX} cy={endY} r={2.8} fill={seriesColor(item.color)} />
             ) : null}
           </g>
         );
@@ -292,7 +300,7 @@ function ChartLegend({ series }: { series: ChartSeries[] }) {
           <span
             aria-hidden="true"
             className="inline-block size-2 rounded-[2px]"
-            style={{ backgroundColor: item.color }}
+            style={{ backgroundColor: seriesColor(item.color) }}
           />
           {item.label}
         </span>
@@ -327,7 +335,7 @@ export function MultiLineChart({
   if (!hasFiniteValue || count === 0) {
     return (
       <figure className={cn("w-full", className)}>
-        <div className="rounded-xl border border-dashed border-[#d4d4d8] bg-subtle px-6 py-10 text-center text-sm text-muted">
+        <div className="rounded-xl border border-dashed border-line-strong bg-subtle px-6 py-10 text-center text-sm text-muted">
           Grafik için yeterli veri yok
         </div>
         <ChartLegend series={series} />
@@ -337,7 +345,8 @@ export function MultiLineChart({
 
   const { min, max } = extent(plotted);
   const pad = (max - min) * 0.08;
-  const low = min - pad;
+  // The padding alone must not suggest negative values.
+  const low = min >= 0 ? Math.max(0, min - pad) : min - pad;
   const high = max + pad;
 
   const stamps = parseTimestamps(times, count);

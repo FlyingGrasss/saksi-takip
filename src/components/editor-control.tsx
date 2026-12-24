@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { LockIcon, LogoutIcon } from "./icons";
 
 const controlClass =
-  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink transition-colors hover:border-[#a1a1aa] disabled:opacity-60";
+  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink transition-colors hover:border-line-hover disabled:opacity-60";
 
 // Icon only where the header is tight: phones, and tablets that also show the nav.
 const labelClass = "hidden sm:inline lg:hidden xl:inline";
@@ -73,7 +73,7 @@ export function EditorControl({ csrfToken }: { csrfToken: string | null }) {
       </button>
       <div role="alert">
         {failed ? (
-          <p className="absolute right-4 top-full mt-2 rounded-lg border border-[#f3cfcf] bg-[#fdf2f2] px-3 py-2 text-xs text-[#b91c1c] sm:right-6">
+          <p className="absolute right-4 top-full mt-2 rounded-lg border border-danger-line bg-danger-surface px-3 py-2 text-xs text-danger sm:right-6">
             Çıkış yapılamadı. Tekrar deneyin.
           </p>
         ) : null}

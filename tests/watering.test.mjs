@@ -22,6 +22,7 @@ const contracts = await import("../src/lib/watering/contracts.ts");
 const waterings = await import("../src/lib/watering/waterings.ts");
 const calibrations = await import("../src/lib/watering/calibrations.ts");
 const forms = await import("../src/app/watering/forms.ts");
+const { resolvePumpEstimate } = await import("../src/lib/settings/pump-estimate.ts");
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const NEW_ID = "00000000-0000-4000-8000-000000000002";
@@ -90,6 +91,23 @@ test("run time is missing water over flow, never a guess", () => {
     "2 dk",
     "1 dk 12 sn",
   ]);
+});
+
+test("a manual flow replaces the trials, and a failed read is never replaced", () => {
+  const manual = { ok: true, data: { pumpFlowOverrideMlPerSecond: "12.5" } };
+  const unset = { ok: true, data: { pumpFlowOverrideMlPerSecond: null } };
+  const trials = { ok: true, data: flow.flowStats([{ seconds: "4", milliliters: "100" }]) };
+  const failed = { ok: false };
+  const byHand = { ok: true, data: { source: "manual", mlPerSecond: 12.5, rough: false } };
+  assert.deepEqual(resolvePumpEstimate(manual, trials), byHand);
+  assert.deepEqual(resolvePumpEstimate(manual, failed), byHand);
+  assert.deepEqual(resolvePumpEstimate(unset, trials), {
+    ok: true,
+    data: { source: "trials", mlPerSecond: 25, rough: true },
+  });
+  assert.deepEqual(resolvePumpEstimate(unset, { ok: true, data: null }), { ok: true, data: null });
+  assert.deepEqual(resolvePumpEstimate(unset, failed), failed);
+  assert.deepEqual(resolvePumpEstimate(failed, trials), failed);
 });
 
 test("the weight check compares without rounding noise", () => {
@@ -213,17 +231,28 @@ test("changes need the right version and tell a conflict from a missing row", as
     updateMany: async ({ where }) => ({ count: row && where.id === row.id && where.version === row.version ? 1 : 0 }),
     deleteMany: async ({ where }) => ({ count: row && where.id === row.id && where.version === row.version ? 1 : 0 }),
     findUnique: async ({ where }) => (row?.id === where.id ? { id: row.id } : null),
+    findFirst: async ({ where }) => (where.id === row.id && where.version === row.version ? row : null),
   });
-  const db = { watering: table({ id: ID, version: 2 }), pumpCalibration: table({ id: ID, version: 2 }) };
+  const corrections = [];
+  const db = {
+    $transaction: async (run) => run(db),
+    experimentCorrection: { create: async ({ data }) => corrections.push(data) },
+    watering: table({ id: ID, version: 2 }),
+    pumpCalibration: table({ id: ID, version: 2 }),
+  };
   for (const [update, remove] of [
     [waterings.updateWatering, waterings.deleteWatering],
     [calibrations.updateCalibration, calibrations.deleteCalibration],
   ]) {
+    corrections.length = 0;
     assert.equal((await update(db, ID, { expectedVersion: 2 })).status, "ok");
+    assert.equal(corrections.length, 0);
+    assert.equal((await update(db, ID, { expectedVersion: 2, note: "x" })).status, "ok");
     assert.equal((await update(db, ID, { expectedVersion: 1 })).status, "conflict");
     assert.equal((await remove(db, ID, 2)).status, "ok");
     assert.equal((await remove(db, ID, 1)).status, "conflict");
     assert.equal((await remove(db, NEW_ID, 2)).status, "missing");
+    assert.deepEqual(corrections.map(({ action }) => action), ["UPDATE", "DELETE"]);
   }
 });
 

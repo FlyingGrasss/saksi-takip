@@ -1,5 +1,11 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { createWithReceipt, requestDigest, type CreateResult } from "@/lib/experiment/write";
+import {
+  changeRecord,
+  createWithReceipt,
+  requestDigest,
+  type ChangeResult,
+  type CreateResult,
+} from "@/lib/experiment/write";
 import type { CalibrationCreateInput, CalibrationDto, CalibrationUpdateInput } from "./contracts";
 import { FLOW_TRIAL_COUNT, flowStats, type FlowStats } from "./flow";
 import type { RecordChangeResult } from "./waterings";
@@ -74,8 +80,12 @@ export function createCalibration(
   );
 }
 
-async function explain(prisma: PrismaClient, id: string, count: number): Promise<RecordChangeResult> {
-  if (count === 1) return { status: "ok" };
+async function explain(
+  prisma: PrismaClient,
+  id: string,
+  result: ChangeResult,
+): Promise<RecordChangeResult> {
+  if (result.status === "ok") return result;
   const row = await prisma.pumpCalibration.findUnique({ where: { id }, select: { id: true } });
   return { status: row ? "conflict" : "missing" };
 }
@@ -86,11 +96,16 @@ export async function updateCalibration(
   input: CalibrationUpdateInput,
 ): Promise<RecordChangeResult> {
   const { expectedVersion, ...data } = input;
-  const { count } = await prisma.pumpCalibration.updateMany({
-    where: { id, version: expectedVersion },
-    data: { ...data, version: { increment: 1 } },
+  const where = { id, version: expectedVersion };
+  const result = await changeRecord(prisma, {
+    entity: "PUMP_CALIBRATION",
+    id,
+    read: (tx) => tx.pumpCalibration.findFirst({ where }),
+    after: () => data,
+    write: (tx) =>
+      tx.pumpCalibration.updateMany({ where, data: { ...data, version: { increment: 1 } } }),
   });
-  return explain(prisma, id, count);
+  return explain(prisma, id, result);
 }
 
 export async function deleteCalibration(
@@ -98,8 +113,13 @@ export async function deleteCalibration(
   id: string,
   expectedVersion: number,
 ): Promise<RecordChangeResult> {
-  const { count } = await prisma.pumpCalibration.deleteMany({
-    where: { id, version: expectedVersion },
+  const where = { id, version: expectedVersion };
+  const result = await changeRecord(prisma, {
+    entity: "PUMP_CALIBRATION",
+    id,
+    read: (tx) => tx.pumpCalibration.findFirst({ where }),
+    after: () => null,
+    write: (tx) => tx.pumpCalibration.deleteMany({ where }),
   });
-  return explain(prisma, id, count);
+  return explain(prisma, id, result);
 }

@@ -13,11 +13,10 @@ import {
   Field,
   TextField,
   WriteDialog,
-  inputClass,
-  secondaryButtonClass,
   sendWrite,
   type WriteResult,
 } from "./write-dialog";
+import { inputClass, secondaryButtonClass } from "@/components/form-classes";
 
 type PhotoState =
   | { status: "none" | "preparing" | "ready" }

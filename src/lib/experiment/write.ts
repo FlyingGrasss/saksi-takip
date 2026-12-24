@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CreateReceiptKind, Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { PreparedAsset } from "./assets";
+import { appendCorrection, changedFields, type AuditValues, type CorrectionEntity } from "./audit";
 import type {
   LabCreateInput,
   LabParameterInput,
@@ -24,7 +25,7 @@ export type CreateResult =
 export type ChangeResult = { status: "ok" } | { status: "conflict" };
 export type PotChangeResult = ChangeResult | { status: "number_taken" };
 
-const TRANSACTION = { maxWait: 5_000, timeout: 15_000 } as const;
+export const TRANSACTION = { maxWait: 5_000, timeout: 15_000 } as const;
 
 function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) =>
@@ -66,7 +67,59 @@ export async function createWithReceipt(
   }, TRANSACTION);
 }
 
-const changed = (count: number): ChangeResult => ({ status: count === 1 ? "ok" : "conflict" });
+export type RecordChange<Row extends { version: number }> = {
+  entity: CorrectionEntity;
+  id: string | number;
+  /** The row at the expected version, or null when it is gone or moved on. */
+  read: (tx: Tx) => Promise<Row | null>;
+  /** The new values, may be partial; null deletes the record. */
+  after: (row: Row) => AuditValues | null;
+  /**
+   * The update or delete, again with id and version in `where`. Child rows may
+   * only be written once its count is 1.
+   */
+  write: (tx: Tx) => Promise<{ count: number }>;
+};
+
+/** `changeRecord` for callers that already have a transaction. */
+export async function changeInTransaction<Row extends { version: number }>(
+  tx: Tx,
+  change: RecordChange<Row>,
+): Promise<ChangeResult> {
+  const before = await change.read(tx);
+  if (!before) return { status: "conflict" };
+
+  const after = change.after(before);
+  if (after && changedFields(change.entity, before, after).length === 0) {
+    // Nothing to write. The second read proves that the first one, which may
+    // take several queries, did not mix two versions.
+    return { status: (await change.read(tx)) ? "ok" : "conflict" };
+  }
+
+  // Every write moves the version, so winning here also proves that `before`
+  // is exactly what was replaced.
+  const { count } = await change.write(tx);
+  if (count !== 1) return { status: "conflict" };
+  await appendCorrection(tx, {
+    entity: change.entity,
+    entityId: change.id,
+    fromVersion: before.version,
+    before,
+    after,
+  });
+  return { status: "ok" };
+}
+
+/**
+ * Edits or deletes one existing record together with its history row: both are
+ * stored or neither is. A save without changes keeps the version.
+ */
+export function changeRecord<Row extends { version: number }>(
+  prisma: PrismaClient,
+  change: RecordChange<Row>,
+): Promise<ChangeResult> {
+  return prisma.$transaction((tx) => changeInTransaction(tx, change), TRANSACTION);
+}
 
 const toDate = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
@@ -76,10 +129,21 @@ const parameterRows = (labResultId: string, parameters: LabParameterInput[]) =>
 type AssetOwner = { potId: number } | { labResultId: string };
 
 /** A replacement gets a new id, so an old asset URL never shows new content. */
+type NewAsset = PreparedAsset & { id: string };
+
+const withNewId = (asset: PreparedAsset | null): NewAsset | null =>
+  asset && { id: randomUUID(), ...asset };
+
+const assetInclude = { select: { id: true, mime: true } } as const;
+
+/** The file as the history sees it after the change. */
+const assetAfter = <T>(current: T, asset: NewAsset | null, remove: boolean) =>
+  asset ? { id: asset.id, mime: asset.mime } : remove ? null : current;
+
 async function changeAsset(
   tx: Tx,
   owner: AssetOwner,
-  asset: PreparedAsset | null,
+  asset: NewAsset | null,
   remove: boolean,
 ) {
   if (asset || remove) await tx.experimentAsset.deleteMany({ where: owner });
@@ -98,31 +162,42 @@ export function createWeightEntry(
 }
 
 /** `potId` comes from the URL: an entry of another pot never matches or moves. */
-export async function updateWeightEntry(
+export function updateWeightEntry(
   prisma: PrismaClient,
   potId: number,
   id: string,
   input: WeightUpdateInput,
 ): Promise<ChangeResult> {
-  const { expectedVersion, ...data } = input;
-  const { count } = await prisma.weightEntry.updateMany({
-    where: { id, potId, version: expectedVersion },
-    data: { ...data, potId, version: { increment: 1 } },
+  const { expectedVersion, ...fields } = input;
+  const where = { id, potId, version: expectedVersion };
+  const data = { ...fields, potId };
+  return changeRecord(prisma, {
+    entity: "WEIGHT_ENTRY",
+    id,
+    read: (tx) => tx.weightEntry.findFirst({ where }),
+    after: () => data,
+    write: (tx) =>
+      tx.weightEntry.updateMany({ where, data: { ...data, version: { increment: 1 } } }),
   });
-  return changed(count);
 }
 
-export async function deleteWeightEntry(
+export function deleteWeightEntry(
   prisma: PrismaClient,
   potId: number,
   id: string,
   expectedVersion: number,
 ): Promise<ChangeResult> {
-  const { count } = await prisma.weightEntry.deleteMany({
-    where: { id, potId, version: expectedVersion },
+  const where = { id, potId, version: expectedVersion };
+  return changeRecord(prisma, {
+    entity: "WEIGHT_ENTRY",
+    id,
+    read: (tx) => tx.weightEntry.findFirst({ where }),
+    after: () => null,
+    write: (tx) => tx.weightEntry.deleteMany({ where }),
   });
-  return changed(count);
 }
+
+const labInclude = { parameters: true, asset: assetInclude } as const;
 
 /** `upload` is the raw request file and `asset` its prepared form; pass both or neither. */
 export function createLabResult(
@@ -137,7 +212,7 @@ export function createLabResult(
     async (tx) => {
       await tx.labResult.create({ data: { id, ...fields, analysisDate: toDate(analysisDate) } });
       await tx.labParameter.createMany({ data: parameterRows(id, parameters) });
-      await changeAsset(tx, { labResultId: id }, file?.asset ?? null, false);
+      await changeAsset(tx, { labResultId: id }, withNewId(file?.asset ?? null), false);
     },
   );
 }
@@ -149,30 +224,51 @@ export function updateLabResult(
   asset: PreparedAsset | null = null,
 ): Promise<ChangeResult> {
   const { expectedVersion, parameters, analysisDate, removeAsset, ...fields } = input;
-  return prisma.$transaction(async (tx) => {
-    // The conditional update comes first: it locks the row for the child writes.
-    const { count } = await tx.labResult.updateMany({
-      where: { id, version: expectedVersion },
-      data: { ...fields, analysisDate: toDate(analysisDate), version: { increment: 1 } },
-    });
-    if (count === 1) {
-      await tx.labParameter.deleteMany({ where: { labResultId: id } });
-      await tx.labParameter.createMany({ data: parameterRows(id, parameters) });
-      await changeAsset(tx, { labResultId: id }, asset, removeAsset);
-    }
-    return changed(count);
-  }, TRANSACTION);
+  const where = { id, version: expectedVersion };
+  const data = { ...fields, analysisDate: toDate(analysisDate) };
+  const newAsset = withNewId(asset);
+  return changeRecord(prisma, {
+    entity: "LAB_RESULT",
+    id,
+    read: (tx) => tx.labResult.findFirst({ where, include: labInclude }),
+    after: (row) => ({
+      ...data,
+      parameters,
+      asset: assetAfter(row.asset, newAsset, removeAsset),
+    }),
+    write: async (tx) => {
+      // The conditional update comes first: it locks the row for the child writes.
+      const result = await tx.labResult.updateMany({
+        where,
+        data: { ...data, version: { increment: 1 } },
+      });
+      if (result.count === 1) {
+        await tx.labParameter.deleteMany({ where: { labResultId: id } });
+        await tx.labParameter.createMany({ data: parameterRows(id, parameters) });
+        await changeAsset(tx, { labResultId: id }, newAsset, removeAsset);
+      }
+      return result;
+    },
+  });
 }
 
 /** Parameters and the PDF go with the row; the create receipt stays. */
-export async function deleteLabResult(
+export function deleteLabResult(
   prisma: PrismaClient,
   id: string,
   expectedVersion: number,
 ): Promise<ChangeResult> {
-  const { count } = await prisma.labResult.deleteMany({ where: { id, version: expectedVersion } });
-  return changed(count);
+  const where = { id, version: expectedVersion };
+  return changeRecord(prisma, {
+    entity: "LAB_RESULT",
+    id,
+    read: (tx) => tx.labResult.findFirst({ where, include: labInclude }),
+    after: () => null,
+    write: (tx) => tx.labResult.deleteMany({ where }),
+  });
 }
+
+class NumberTaken extends Error {}
 
 export async function updatePot(
   prisma: PrismaClient,
@@ -181,21 +277,28 @@ export async function updatePot(
   asset: PreparedAsset | null = null,
 ): Promise<PotChangeResult> {
   const { expectedVersion, removeAsset, ...fields } = input;
+  const where = { id, version: expectedVersion };
+  const newAsset = withNewId(asset);
   try {
-    return await prisma.$transaction(async (tx) => {
-      const { count } = await tx.pot.updateMany({
-        where: { id, version: expectedVersion },
-        data: { ...fields, version: { increment: 1 } },
-      });
-      if (count === 1) await changeAsset(tx, { potId: id }, asset, removeAsset);
-      return changed(count);
-    }, TRANSACTION);
+    return await changeRecord(prisma, {
+      entity: "POT",
+      id,
+      read: (tx) => tx.pot.findFirst({ where, include: { asset: assetInclude } }),
+      after: (row) => ({ ...fields, asset: assetAfter(row.asset, newAsset, removeAsset) }),
+      write: async (tx) => {
+        const result = await tx.pot
+          .updateMany({ where, data: { ...fields, version: { increment: 1 } } })
+          .catch((error: unknown) => {
+            // `number` is the only unique column this statement can collide on.
+            const taken = error instanceof Error && "code" in error && error.code === "P2002";
+            throw taken ? new NumberTaken() : error;
+          });
+        if (result.count === 1) await changeAsset(tx, { potId: id }, newAsset, removeAsset);
+        return result;
+      },
+    });
   } catch (error) {
-    // `number` is the only unique column this transaction can collide on: the
-    // asset insert follows a delete under the pot's row lock.
-    if (error instanceof Error && "code" in error && error.code === "P2002") {
-      return { status: "number_taken" };
-    }
+    if (error instanceof NumberTaken) return { status: "number_taken" };
     throw error;
   }
 }

@@ -110,7 +110,7 @@ export function LabWorkspace({
       ) : csrfToken ? (
         <div className="mb-6">
           {unresolved ? (
-            <p className="mb-2 text-sm text-[#854d0e] [overflow-wrap:anywhere]">
+            <p className="mb-2 text-sm text-warn-strong [overflow-wrap:anywhere]">
               Önceki kayıt ulaşmış olabilir: {describeLabRequest(unresolved)}
             </p>
           ) : null}
@@ -129,7 +129,7 @@ export function LabWorkspace({
       </h2>
       <div role="status">
         {notice ? (
-          <p className={`mb-3 text-sm ${notice.failed ? "text-[#b91c1c]" : "text-[#15803d]"}`}>
+          <p className={`mb-3 text-sm ${notice.failed ? "text-danger" : "text-ok"}`}>
             {notice.text}
           </p>
         ) : null}
@@ -221,7 +221,7 @@ export function LabResultActions({
       >
         Sil
       </button>
-      {savedId === result.id ? <span className="text-sm text-[#15803d]">Kaydedildi.</span> : null}
+      {savedId === result.id ? <span className="text-sm text-ok">Kaydedildi.</span> : null}
       {confirming ? (
         <ConfirmDialog
           title="Sonuç silinsin mi?"

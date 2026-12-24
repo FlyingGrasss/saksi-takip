@@ -14,12 +14,13 @@ export const MOISTURE_GROUP_LABELS: Record<MoistureGroup, string> = {
 
 export const COMMON_SAMPLE_LABEL = "Ortak numune";
 
-export type LabParameterGroup = "general" | "nutrient" | "texture" | "water";
+/** "main" holds what the team's laboratory reports; forms and tables show it first. */
+export type LabParameterGroup = "main" | "general" | "nutrient" | "water";
 
 export const LAB_GROUP_LABELS: Record<LabParameterGroup, string> = {
+  main: "Temel analizler",
   general: "Genel özellikler",
   nutrient: "Besin elementleri",
-  texture: "Toprak yapısı",
   water: "Su ve yoğunluk",
 };
 
@@ -34,11 +35,15 @@ export type LabParameterMeta = {
 };
 
 export const LAB_PARAMETERS = [
-  { key: "ph", label: "pH", group: "general", input: "number", units: ["pH"] },
-  { key: "ec", label: "Elektriksel iletkenlik (EC)", group: "general", input: "number", units: ["dS/m", "mS/cm", "µS/cm"] },
-  { key: "organic_matter", label: "Organik madde", group: "general", input: "number", units: ["%", "g/kg"] },
+  { key: "texture_class", label: "Bünye sınıfı", group: "main", input: "text", units: [] },
+  { key: "sand", label: "Kum", group: "main", input: "number", units: ["%"] },
+  { key: "silt", label: "Silt", group: "main", input: "number", units: ["%"] },
+  { key: "clay", label: "Kil", group: "main", input: "number", units: ["%"] },
+  { key: "organic_matter", label: "Organik madde", group: "main", input: "number", units: ["%", "g/kg"] },
+  { key: "ph", label: "pH", group: "main", input: "number", units: ["pH"] },
+  { key: "ec", label: "Tuz (elektriksel iletkenlik, EC)", group: "main", input: "number", units: ["dS/m", "mS/cm", "µS/cm"] },
+  { key: "lime", label: "Kireç (CaCO₃)", group: "main", input: "number", units: ["%", "g/kg"] },
   { key: "organic_carbon", label: "Organik karbon", group: "general", input: "number", units: ["%", "g/kg"] },
-  { key: "lime", label: "Kireç (CaCO₃)", group: "general", input: "number", units: ["%", "g/kg"] },
   { key: "salinity", label: "Tuzluluk", group: "general", input: "number", units: ["%", "dS/m"] },
   { key: "n", label: "Azot (N)", group: "nutrient", input: "number", units: ["%", "mg/kg"] },
   { key: "p", label: "Fosfor (P)", group: "nutrient", input: "number", units: ["mg/kg", "kg/da"] },
@@ -49,10 +54,6 @@ export const LAB_PARAMETERS = [
   { key: "cu", label: "Bakır (Cu)", group: "nutrient", input: "number", units: ["mg/kg"] },
   { key: "zn", label: "Çinko (Zn)", group: "nutrient", input: "number", units: ["mg/kg"] },
   { key: "mn", label: "Mangan (Mn)", group: "nutrient", input: "number", units: ["mg/kg"] },
-  { key: "sand", label: "Kum", group: "texture", input: "number", units: ["%"] },
-  { key: "clay", label: "Kil", group: "texture", input: "number", units: ["%"] },
-  { key: "silt", label: "Silt", group: "texture", input: "number", units: ["%"] },
-  { key: "texture_class", label: "Bünye sınıfı", group: "texture", input: "text", units: [] },
   { key: "field_capacity", label: "Tarla kapasitesi", group: "water", input: "number", units: ["%"] },
   { key: "wilting_point", label: "Solma noktası", group: "water", input: "number", units: ["%"] },
   { key: "bulk_density", label: "Hacim ağırlığı", group: "water", input: "number", units: ["g/cm³"] },

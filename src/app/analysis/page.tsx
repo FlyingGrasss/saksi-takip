@@ -67,7 +67,7 @@ function Notice({ tone = "neutral", children }: { tone?: "neutral" | "danger"; c
       className={cn(
         "rounded-xl border px-4 py-3 text-sm",
         tone === "danger"
-          ? "border-[#f3cfcf] bg-[#fdf2f2] text-[#b91c1c]"
+          ? "border-danger-line bg-danger-surface text-danger"
           : "border-line bg-subtle text-muted",
       )}
     >
@@ -78,7 +78,7 @@ function Notice({ tone = "neutral", children }: { tone?: "neutral" | "danger"; c
 
 function RangeFilter({ range }: { range: AnalysisRange }) {
   const inputClass =
-    "mt-1 block h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-base text-ink transition-colors hover:border-[#a1a1aa]";
+    "mt-1 block h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-base text-ink transition-colors hover:border-line-hover";
   return (
     <Card className="mb-6 px-4 py-4 sm:px-5">
       <nav aria-label="Hızlı aralık seçimi">
@@ -92,7 +92,7 @@ function RangeFilter({ range }: { range: AnalysisRange }) {
                   "inline-flex min-h-9 items-center rounded-lg border px-3 text-xs font-medium transition-colors",
                   preset.key === range.preset
                     ? "border-ink bg-subtle text-ink"
-                    : "border-line text-muted hover:border-[#a1a1aa] hover:text-ink",
+                    : "border-line text-muted hover:border-line-hover hover:text-ink",
                 )}
               >
                 {preset.label}
@@ -130,13 +130,13 @@ function RangeFilter({ range }: { range: AnalysisRange }) {
         </label>
         <button
           type="submit"
-          className="h-10 rounded-lg bg-ink px-4 text-sm font-medium text-white transition-colors hover:bg-[#3f3f46]"
+          className="h-10 rounded-lg bg-ink px-4 text-sm font-medium text-on-ink transition-colors hover:bg-ink-hover"
         >
           Uygula
         </button>
       </form>
       {range.error ? (
-        <p role="alert" className="mt-3 text-sm text-[#b91c1c]">
+        <p role="alert" className="mt-3 text-sm text-danger">
           {range.error}
         </p>
       ) : null}
@@ -259,8 +259,7 @@ function ElectrodeCharts({
           }))}
         />
         <p className="mt-2 text-xs text-muted">
-          0 mV, bağlı olmayan bir sensör anlamına gelebilir. Bu ölçümler çıkarılmadı, ortalamalara
-          dahildir.
+          0 mV ölçümler “okunamadı” sayılır ve bu sayfadaki hesaplara katılmaz; ham veride durur.
         </p>
         <DescriptionTable
           caption="Ortak sensör istatistikleri"
@@ -485,14 +484,6 @@ function WateringChart({
   channels: Channel[];
   shared: Shared;
 }) {
-  if (waterings.status === "missing") {
-    return (
-      <Notice>
-        Sulama tablosu henüz kurulmadı. Sulama öncesi ve sonrası karşılaştırması kurulumdan sonra
-        görünür.
-      </Notice>
-    );
-  }
   if (waterings.status === "error" || !waterings.comparison) {
     return (
       <Notice tone="danger">
@@ -583,14 +574,6 @@ function ExperimentCharts({
       <Notice>
         Deney grupları, ağırlık, su kaybı ve sulama öncesi/sonrası karşılaştırması demo görünümünde
         gösterilmez. Bunlar gerçek saksı, tartım ve sulama kayıtlarını kullanır.
-      </Notice>
-    );
-  }
-  if (experiment.status === "missing") {
-    return (
-      <Notice>
-        Deney tabloları henüz kurulmadı. Grup, ağırlık ve su kaybı grafikleri kurulumdan sonra
-        görünür.
       </Notice>
     );
   }

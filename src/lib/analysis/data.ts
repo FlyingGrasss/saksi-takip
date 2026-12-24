@@ -37,7 +37,7 @@ export type Bucket = {
   soilMoisture: number | null;
   airTempC: number | null;
   airHumidity: number | null;
-  /** Index 0 = channel 1. */
+  /** Index 0 = channel 1. Without 0 mV, which the device sends when it cannot read a channel. */
   mv: Array<number | null>;
   /** Raw readings of exactly 0 mV per channel. */
   zeros: number[];
@@ -61,7 +61,6 @@ export type Comparison = {
 };
 
 export type Waterings =
-  | { status: "missing" }
   | { status: "error" }
   | {
       status: "ready";
@@ -75,7 +74,6 @@ export type Waterings =
 
 export type Experiment =
   | { status: "demo" }
-  | { status: "missing" }
   | { status: "error" }
   | {
       status: "ready";
@@ -121,7 +119,7 @@ function demoBuckets(from: number, to: number): Bucket[] {
     soilMoisture: reading.soilMoisture,
     airTempC: reading.airTempC,
     airHumidity: reading.airHumidity,
-    mv: reading.electrodeMv,
+    mv: reading.electrodeMv.map((value) => (value === 0 ? null : value)),
     zeros: reading.electrodeMv.map((value) => (value === 0 ? 1 : 0)),
   }));
 }
@@ -154,12 +152,12 @@ async function readBuckets(from: number, to: number, bucketMinutes: number): Pro
         AVG("soilMoisture")::float8 AS "soilMoisture",
         AVG("airTempC")::float8 AS "airTempC",
         AVG("airHumidity")::float8 AS "airHumidity",
-        AVG("electrodeMv"[1])::float8 AS e1,
-        AVG("electrodeMv"[2])::float8 AS e2,
-        AVG("electrodeMv"[3])::float8 AS e3,
-        AVG("electrodeMv"[4])::float8 AS e4,
-        AVG("electrodeMv"[5])::float8 AS e5,
-        AVG("electrodeMv"[6])::float8 AS e6,
+        AVG(NULLIF("electrodeMv"[1], 0))::float8 AS e1,
+        AVG(NULLIF("electrodeMv"[2], 0))::float8 AS e2,
+        AVG(NULLIF("electrodeMv"[3], 0))::float8 AS e3,
+        AVG(NULLIF("electrodeMv"[4], 0))::float8 AS e4,
+        AVG(NULLIF("electrodeMv"[5], 0))::float8 AS e5,
+        AVG(NULLIF("electrodeMv"[6], 0))::float8 AS e6,
         (COUNT(*) FILTER (WHERE "electrodeMv"[1] = 0))::int AS z1,
         (COUNT(*) FILTER (WHERE "electrodeMv"[2] = 0))::int AS z2,
         (COUNT(*) FILTER (WHERE "electrodeMv"[3] = 0))::int AS z3,
@@ -190,7 +188,7 @@ async function readBuckets(from: number, to: number, bucketMinutes: number): Pro
 /** UTC text without a zone, like the "recordedAt" column. */
 const utcText = (at: number) => new Date(at).toISOString().slice(0, -1);
 
-/** Average of one channel over each exact window, null where it has no reading. */
+/** Average of one channel over each exact window, null where it has no reading but 0 mV. */
 async function readWindowMeans(windows: VoltageWindow[]): Promise<Array<WindowMean | null>> {
   if (windows.length === 0) return [];
   const rows = await withTimeout((tx) => tx.$queryRaw<Array<WindowMean & { position: number }>>`
@@ -202,8 +200,8 @@ async function readWindowMeans(windows: VoltageWindow[]): Promise<Array<WindowMe
       ) WITH ORDINALITY AS win(channel, starts, ends, position)
       CROSS JOIN LATERAL (
         SELECT
-          AVG("electrodeMv"[win.channel::int])::float8 AS mv,
-          COUNT("electrodeMv"[win.channel::int])::int AS n
+          AVG(NULLIF("electrodeMv"[win.channel::int], 0))::float8 AS mv,
+          COUNT(NULLIF("electrodeMv"[win.channel::int], 0))::int AS n
         FROM readings
         WHERE "deviceId" = ${deviceId()}
           AND "recordedAt" >= win.starts::timestamp
@@ -214,11 +212,6 @@ async function readWindowMeans(windows: VoltageWindow[]): Promise<Array<WindowMe
   const means = new Array<WindowMean | null>(windows.length).fill(null);
   for (const { position, mv, n } of rows) means[position - 1] = { mv, n };
   return means;
-}
-
-function failureStatus(error: unknown): "missing" | "error" {
-  const missing = error instanceof Error && "code" in error && error.code === "P2021";
-  return missing ? "missing" : "error";
 }
 
 async function readWaterings(from: number, to: number): Promise<Waterings> {
@@ -240,7 +233,7 @@ async function readWaterings(from: number, to: number): Promise<Waterings> {
       .map(({ id, potId, wateredAt }) => ({ id, potId, at: wateredAt.getTime() }));
   } catch (error) {
     logFailure("waterings", error);
-    return { status: failureStatus(error) };
+    return { status: "error" };
   }
 
   try {
@@ -290,33 +283,17 @@ async function readExperiment(from: number, to: number): Promise<Experiment> {
     };
   } catch (error) {
     logFailure("experiment data", error);
-    return { status: failureStatus(error) };
+    return { status: "error" };
   }
 }
 
-/** One query at a time: the pool is small and shared with ingest. Never rejects. */
-async function loadLive(range: AnalysisRange): Promise<Analysis> {
-  const { from, to } = range;
-  const bucketMinutes = bucketMinutesFor(from, to);
-  const buckets = await readBuckets(from, to, bucketMinutes).catch((error: unknown) => {
-    logFailure("readings", error);
-    return null;
-  });
-  return { range, bucketMinutes, buckets, experiment: await readExperiment(from, to) };
-}
-
-function isComplete({ buckets, experiment }: Analysis) {
-  if (!buckets || experiment.status === "error") return false;
-  if (experiment.status !== "ready") return true;
-  const { waterings } = experiment;
-  return waterings.status === "ready" ? waterings.comparison !== null : waterings.status !== "error";
-}
-
-// The page is public and a long range is expensive. A failure is shown once, never kept.
-const cachedLive = createResultCache<Analysis>({
+// The page is public and a long range is expensive, so the sensor buckets are kept for a
+// moment. Pots, weights and waterings are edited by hand and always read fresh. A failure
+// is shown once, never kept.
+const cachedBuckets = createResultCache<Bucket[] | null>({
   ttlMs: CACHE_SECONDS * 1_000,
   maxEntries: 20,
-  keep: isComplete,
+  keep: (buckets) => buckets !== null,
 });
 
 export async function loadAnalysis(
@@ -335,7 +312,13 @@ export async function loadAnalysis(
     };
   }
 
-  const analysis = await cachedLive(range.preset ?? `${from}-${to}`, () => loadLive(range));
-  // The error belongs to this request, not to the shared result.
-  return { ...analysis, range: { ...analysis.range, error: range.error } };
+  // One query at a time: the pool is small and shared with ingest.
+  const bucketMinutes = bucketMinutesFor(from, to);
+  const buckets = await cachedBuckets(range.preset ?? `${from}-${to}`, () =>
+    readBuckets(from, to, bucketMinutes).catch((error: unknown) => {
+      logFailure("readings", error);
+      return null;
+    }),
+  );
+  return { range, bucketMinutes, buckets, experiment: await readExperiment(from, to) };
 }
