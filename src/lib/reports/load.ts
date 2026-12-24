@@ -613,7 +613,13 @@ const SECTIONS: Section[] = [
             action === "DELETE" ? "Silindi" : "Düzenlendi",
           ];
           if (changes.length === 0) return [[...start, null, null, null]];
-          return changes.map(({ label, before, after }) => [...start, label, before, after]);
+          // Typed text is never shown, only that it changed.
+          return changes.map(({ label, before, after }) => [
+            ...start,
+            label,
+            before,
+            before === null && action !== "DELETE" ? "Değiştirildi" : after,
+          ]);
         },
         "düzeltme",
         MAX_LONG_RECORDS,

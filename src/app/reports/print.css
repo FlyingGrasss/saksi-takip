@@ -45,6 +45,7 @@
   [data-report] :is(th, td) {
     padding: 2pt 4pt;
     white-space: normal;
-    overflow-wrap: anywhere;
+    /* Not "anywhere", which lets narrow columns split short words. */
+    overflow-wrap: break-word;
   }
 }

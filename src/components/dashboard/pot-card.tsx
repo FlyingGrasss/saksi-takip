@@ -92,7 +92,12 @@ export function PotCard({
 
       {lastMv ? (
         <p className="tabular mt-2 text-[11px] text-muted">
-          {mv === null ? "Şu an okunamıyor. Son geçerli değer: " : "Ölçüm: "}
+          {/* The device sends exactly 0 for a channel it could not read. */}
+          {mv === null
+            ? "Şu an okunamıyor. Son geçerli değer: "
+            : mv === 0
+              ? "Elektrot okunamadı: "
+              : "Ölçüm: "}
           {formatDateTime(lastMv.at)}
         </p>
       ) : null}

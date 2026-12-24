@@ -383,7 +383,7 @@ function ElectrodeSection({
           label="Güncel"
           value={formatMv(current)}
           unit="mV"
-          hint={`Son ölçüm: ${formatDateTime(latest.recordedAt)}`}
+          hint={`${current === 0 ? "Elektrot okunamadı" : "Son ölçüm"}: ${formatDateTime(latest.recordedAt)}`}
         />
         <Stat
           label="Ortalama"

@@ -410,7 +410,7 @@ function valueText({ kind, unit, choices }: Field, value: unknown): string {
     return (kind === "time" ? timeFormat : dayFormat).format(date);
   }
   if (choices) return choices[text] ?? text;
-  if (!unit) return text;
+  if (!unit) return numberText(text);
   return unit === "%" ? `%${numberText(text)}` : `${numberText(text)} ${unit}`;
 }
 

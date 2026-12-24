@@ -660,7 +660,10 @@ export function LabForm({
           <h3 id={`${id}-parameters`} className="text-sm font-semibold text-ink">
             Parametreler
           </h3>
-          <p className="mt-1 text-xs text-muted">Ölçülmeyen parametrelerin değerini boş bırakın.</p>
+          <p className="mt-1 text-xs text-muted">
+            Ölçülmeyen parametrelerin değerini boş bırakın. Değer girilen her parametre için yöntem
+            zorunludur; raporda yazmıyorsa “Belirtilmedi” yazıp tümüne uygulayın.
+          </p>
 
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <TextField
