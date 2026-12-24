@@ -375,8 +375,10 @@ böylece eski bir durum güncel durumun yerine geçmez.
   örnek 409 veya 5xx gibi bir hata almayı sürdürürse, en az 10 deneme ve en
   az 30 dakikalık kanıttan sonra `red.txt` dosyasına taşınır. Bir hata ancak
   öncesindeki ve sonrasındaki 60 saniye içinde başka bir örnek 2xx aldıysa
-  sayılır. Süreye yalnızca başka örneklerin kabul edildiği aralıklar eklenir;
-  60 saniyeyi aşan kabulsüz boşluk ve yeniden başlatma süreye katılmaz. Sayaç
+  sayılır. İki hata arasındaki süre ancak o aralıkta her şey yolundaysa eklenir:
+  60 saniyeyi aşan kabulsüz boşluk, WiFi kopması, yeniden başlatma, canlı
+  gönderimin geçici hatası ya da 401, 429 veya ağ hatası araya girerse o aralık
+  süreye katılmaz. Bağlantı sürekli böyleyse örnek taşınmaz, bekler. Sayaç
   karttadır (`/saksi/try.log`); karta yazılamayan sayım geçersizdir. Genel
   kesinti, 401, 429 ve ağ hataları sayılmaz; örnek süresiz bekler.
 - **`red.txt` yazılamazsa:** Kart arızalı sayılır, `sdOk` `false` olur ve
@@ -425,15 +427,22 @@ böylece eski bir durum güncel durumun yerine geçmez.
      dosyasında tutulur. Sorun geçiciyse kuyruk kaldığı yerden sürer.
   3. Aynı durum en az üç gözlemde ve iki ayrı açılışta görülürse kalıcı sayılır.
      Kısa dosyanın okunabilen kayıtları gönderilir, sonra dosya silinmez,
-     `q….b00` adıyla kenara alınır. Kayıp dosya atlanır. İkisi de seri portta
-     yazılır ve sayılır; yalnızca dosyada artık bulunmayan kayıtlar kaybolur.
-  4. Cihaz hiç kapatılmazsa, 30 dakika sonra WiFi bağlıyken **kendini bir kez
-     yeniden başlatır**. Yazılımla başlatılmış bir açılışta bu en erken 24 saat
-     sonra tekrarlanır.
+     `q….b00` adıyla kenara alınır. Kayıp dosya atlanır ama silinmek üzere
+     işaretlenmez; yeniden görünürse kaldığı kayıttan gönderilir (`ack.log`
+     bu arada kısaltıldıysa baştan; yinelenenleri sunucu eler). İkisi de seri
+     portta yazılır ve sayılır; yalnızca gerçekten yok olan kayıtlar kaybolur.
+  4. Cihaz hiç kapatılmazsa, 30 dakika sonra WiFi bağlıyken **kendini yeniden
+     başlatır**. Yazılımla başlatılmış bir açılışta bu bekleme 24 saattir. Bu
+     sınır yalnızca yazılımla yeniden başlatmadan sonra geçerlidir: elektrik
+     kesintisi, gerilim düşmesi (brownout) veya watchdog sıfırlaması 30
+     dakikalık süreyi yeniden başlatır.
+- **Dosya numaraları:** Kuyruk boşalsa da, cihaz yeniden başlasa da numaralar
+  artar ve yeniden kullanılmaz; sıradaki numara `ack.log` içinde saklanır.
+  `ack.log` silinirse ve kuyruk boşsa numaralar baştan başlar.
 
 **Kartı yalnızca cihazın gücü kesikken takıp çıkarın.** Çalışırken çıkarmak
 dosya sistemini bozabilir. Kartı FAT32 biçimlendirin; `/saksi` klasöründeki
-`q*.dat`, `ack.log`, `try.log` ve `bad.log` dosyalarını elle değiştirmeyin.
+`q*.dat`, `ack.log`, `ack.new`, `try.log` ve `bad.log` dosyalarını elle değiştirmeyin.
 Kenara alınan `q*.b*` dosyaları incelendikten sonra silinebilir.
 
 ### 7.3 Sunucu denemesi (firmware'den önce)

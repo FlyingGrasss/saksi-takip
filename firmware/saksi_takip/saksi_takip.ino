@@ -268,6 +268,7 @@ struct Backoff {
 
 static const char QUEUE_DIR[] = "/saksi";
 static const char ACK_PATH[] = "/saksi/ack.log";
+static const char ACK_NEW_PATH[] = "/saksi/ack.new";
 static const char TRIES_PATH[] = "/saksi/try.log";
 static const char BAD_PATH[] = "/saksi/bad.log";
 static const char REJECTED_PATH[] = "/saksi/red.txt";
@@ -278,9 +279,13 @@ bool sdSeen = false;       // kart bu açılışta en az bir kez bağlandı
 uint32_t lastSdCheck = 0;
 uint32_t sdRetryMs = SD_RETRY_MIN_MS;
 
-/* Kuyruk headSeg..tailSeg dosyalarından oluşur; headSeg > tailSeg ise boştur. */
+/*
+ * Kuyruk headSeg..tailSeg dosyalarından oluşur; ikisi eşit ve tailCount 0 ise
+ * boştur. Dosya numaraları hep artar, kuyruk boşalınca da yeniden kullanılmaz.
+ */
 uint32_t headSeg = 1;
-uint32_t tailSeg = 0;
+uint32_t tailSeg = 1;
+bool headStale = false;    // baştaki, ack.log'daki yerden eski, yeniden görünen dosya
 uint32_t headIndex = 0;    // baştaki dosyada gönderilmiş kayıt sayısı
 uint32_t tailCount = 0;    // sondaki dosyada bulunan kayıt sayısı
 uint32_t pendingCount = 0;
@@ -853,26 +858,62 @@ bool sdAppend(const char *path, const char *data, size_t length) {
 
 #define SEGMENT_BYTES ((size_t)QUEUE_SEGMENT_RECORDS * QUEUE_RECORD_BYTES)
 
-/* ack.log'da kayıt sayısı yerine geçen "dosya bitti" kodları. */
-#define ACK_LAST_RENAME 99996UL    // kuyruktaki son dosya, kenara alınacak
-#define ACK_SEALED_RENAME 99997UL  // arkasında dosya var, kenara alınacak
-#define ACK_SEALED_DELETE 99998UL  // arkasında dosya var, silinecek
-#define ACK_LAST_DELETE 99999UL    // kuyruktaki son dosya, silinecek
+/*
+ * ack.log satırı: dosya no + biten kayıt sayısı. En büyük numaralı dosyanın
+ * son satırı kuyruğun başını gösterir ve o dosyanın var olması beklenir.
+ * Sayı yerine geçen kodlar:
+ *   ACK_SKIPPED + n : dosya kayıp, n kaydı bitmişti. Hiçbir şey silinmez;
+ *                     dosya yeniden görünürse n. kayıttan sürer.
+ *   ACK_RENAME / ACK_DELETE : bütün kayıtları bitti, dosya kaldırılacak.
+ */
+#define ACK_COMPACT_BYTES 16384
+#define ACK_SKIPPED 90000UL
+#define ACK_RENAME 99998UL
+#define ACK_DELETE 99999UL
 
-bool appendAck(uint32_t segment, uint32_t index) {
+bool writeAckLine(const char *path, uint32_t segment, uint32_t index) {
   char line[32];
   int n = snprintf(line, sizeof(line), "%08lu %05lu ", (unsigned long)segment,
                    (unsigned long)index);
   n += snprintf(line + n, sizeof(line) - n, "%08lX\n", (unsigned long)crc32Of(line, 14));
-  return sdAppend(ACK_PATH, line, (size_t)n);
+  return sdAppend(path, line, (size_t)n);
 }
 
-/* ack.log'daki son geçerli satırı okur; dosya yoksa segment 0 kalır. */
-bool loadAck(uint32_t &ackSegment, uint32_t &ackIndex) {
+bool appendAck(uint32_t segment, uint32_t index) {
+  return writeAckLine(ACK_PATH, segment, index);
+}
+
+/*
+ * ack.log'u tek satıra indirir. Yeni dosya hazır olmadan eskisi silinmez;
+ * arada elektrik kesilirse loadAck() ack.new'den sürer.
+ */
+bool compactAck(uint32_t segment, uint32_t index) {
+  return removeIfPresent(ACK_NEW_PATH) && writeAckLine(ACK_NEW_PATH, segment, index) &&
+         removeIfPresent(ACK_PATH) && SD.rename(ACK_NEW_PATH, ACK_PATH);
+}
+
+/* Kuyruğun yeni başını yazar. Eski satırlar, dosya büyüyene kadar korunur. */
+bool recordHead(uint32_t segment) {
+  size_t size = 0;
+  if (pathState(ACK_PATH, size) == PATH_ERROR) return false;
+  return size < ACK_COMPACT_BYTES ? appendAck(segment, 0) : compactAck(segment, 0);
+}
+
+/*
+ * wanted 0 ise en büyük numaralı dosyanın, değilse o dosyanın son satırını
+ * okur. Satır yoksa ackSegment 0 kalır.
+ */
+bool loadAck(uint32_t wanted, uint32_t &ackSegment, uint32_t &ackIndex) {
   ackSegment = 0;
   ackIndex = 0;
   size_t size = 0;
-  const PathState state = pathState(ACK_PATH, size);
+  PathState state = pathState(ACK_PATH, size);
+  if (state == PATH_ABSENT) {
+    state = pathState(ACK_NEW_PATH, size);
+    if (state == PATH_FOUND && !SD.rename(ACK_NEW_PATH, ACK_PATH)) return false;
+  } else if (state == PATH_FOUND && !removeIfPresent(ACK_NEW_PATH)) {
+    return false;
+  }
   if (state != PATH_FOUND) return state == PATH_ABSENT;
 
   File file = SD.open(ACK_PATH, FILE_READ);
@@ -891,14 +932,14 @@ bool loadAck(uint32_t &ackSegment, uint32_t &ackIndex) {
       damaged = true;
       break;  // Eksik ack yalnızca yinelenen gönderime yol açar.
     }
+    if (wanted == 0 ? segment < ackSegment : segment != wanted) continue;
     ackSegment = (uint32_t)segment;
     ackIndex = (uint32_t)index;
   }
   file.close();
 
-  if (damaged) {
-    if (!SD.remove(ACK_PATH)) return false;
-    if (ackSegment > 0) return appendAck(ackSegment, ackIndex);
+  if (damaged && wanted == 0) {
+    return ackSegment > 0 ? compactAck(ackSegment, ackIndex) : SD.remove(ACK_PATH);
   }
   return true;
 }
@@ -936,13 +977,9 @@ bool finishRetire(uint32_t segment, uint32_t code, bool mustExist) {
   const PathState state = pathState(path, size);
   if (state == PATH_ERROR || (state == PATH_ABSENT && mustExist)) return false;
   if (state == PATH_FOUND) {
-    const bool keep = code == ACK_LAST_RENAME || code == ACK_SEALED_RENAME;
-    if (keep ? !setAsideSegment(segment) : !SD.remove(path)) return false;
+    if (code == ACK_RENAME ? !setAsideSegment(segment) : !SD.remove(path)) return false;
   }
-  if (!removeIfPresent(BAD_PATH)) return false;
-  if (!removeIfPresent(ACK_PATH)) return false;
-  if (code == ACK_LAST_DELETE || code == ACK_LAST_RENAME) return true;
-  return appendAck(segment + 1, 0);  // Sıradaki dosyanın varlığı artık beklenir.
+  return removeIfPresent(BAD_PATH);
 }
 
 /*
@@ -952,45 +989,43 @@ bool finishRetire(uint32_t segment, uint32_t code, bool mustExist) {
  */
 bool settleHead() {
   char path[32];
-  while (headSeg <= tailSeg) {
-    if (headHeld) return true;
+  while (!headHeld) {
+    const bool last = headSeg == tailSeg;
+    if (last && tailCount == 0) {
+      pendingCount = 0;
+      knownTailSeg = 0;
+      return true;
+    }
     size_t size = 0;
     segmentPath(path, sizeof(path), headSeg);
-    const PathState state = pathState(path, size);
-    if (state == PATH_ERROR) return false;
+    if (pathState(path, size) != PATH_FOUND) return false;
 
     uint32_t expected = QUEUE_SEGMENT_RECORDS;
-    bool last = headSeg == tailSeg;
     if (last) {
       expected = tailCount;
       if (size != (size_t)tailCount * QUEUE_RECORD_BYTES) return false;
     } else {
-      if (state != PATH_FOUND || size != (headShort ? headBytes : SEGMENT_BYTES)) return false;
+      if (size != (headShort ? headBytes : SEGMENT_BYTES)) return false;
       if (headShort && size < SEGMENT_BYTES) expected = size / QUEUE_RECORD_BYTES;
     }
     if (headIndex < expected) return true;
 
-    if (!last && headSeg + 1 == tailSeg && tailCount == 0) {
-      // Arkadaki dosya hiç yazılmadı; boş kalmışsa o da kaldırılır.
-      segmentPath(path, sizeof(path), tailSeg);
-      const PathState next = pathState(path, size);
-      if (next == PATH_ERROR || size > 0) return false;
-      if (next == PATH_FOUND && !SD.remove(path)) return false;
-      last = true;
-    }
+    const uint32_t code = headShort ? ACK_RENAME : ACK_DELETE;
+    if (!appendAck(headSeg, code) || !finishRetire(headSeg, code, true)) return false;
+    if (headStale) return false;  // Asıl baş, yeniden bağlanırken ack.log'dan bulunur.
 
-    const uint32_t code = headShort ? (last ? ACK_LAST_RENAME : ACK_SEALED_RENAME)
-                                    : (last ? ACK_LAST_DELETE : ACK_SEALED_DELETE);
-    if (!appendAck(headSeg, code) || !finishRetire(headSeg, code, state == PATH_FOUND)) {
-      return false;
-    }
-    headSeg = last ? tailSeg + 1 : headSeg + 1;
+    // Yazılmış bir sonraki dosya varsa artık onun varlığı beklenir. Yoksa
+    // yukarıdaki satır kalır ve sıradaki numarayı da saklar.
+    headSeg++;
     headIndex = 0;
     headShort = false;
+    if (last) {
+      tailSeg = headSeg;
+      tailCount = 0;
+    } else if ((headSeg < tailSeg || tailCount > 0) && !recordHead(headSeg)) {
+      return false;
+    }
   }
-  tailCount = 0;
-  pendingCount = 0;
-  knownTailSeg = 0;
   return true;
 }
 
@@ -1111,13 +1146,11 @@ RebuildResult rebuildFail(const char *step) {
 RebuildResult rebuildQueue() {
   uint32_t ackSegment = 0;
   uint32_t ackIndex = 0;
-  if (!loadAck(ackSegment, ackIndex)) return rebuildFail("ack.log okunamadı");
-  if (ackSegment > 0 && ackIndex >= ACK_LAST_RENAME) {
+  if (!loadAck(0, ackSegment, ackIndex)) return rebuildFail("ack.log okunamadı");
+  const bool retired = ackIndex >= ACK_RENAME;
+  if (retired) {
     if (!finishRetire(ackSegment, ackIndex, false)) return rebuildFail("biten dosya kaldırılamadı");
-    const bool last = ackIndex == ACK_LAST_DELETE || ackIndex == ACK_LAST_RENAME;
-    if (last) knownTailSeg = 0;
-    ackSegment = last ? 0 : ackSegment + 1;
-    ackIndex = 0;
+    if (ackSegment >= knownTailSeg) knownTailSeg = 0;
   }
 
   uint32_t records = 0;
@@ -1128,6 +1161,7 @@ RebuildResult rebuildQueue() {
   tailCount = 0;
   headIndex = 0;
   headShort = false;
+  headStale = false;
   if (!scanQueue(records, firstBytes, tailBytes)) return rebuildFail("kuyruk listelenemedi");
 
   if (knownTailSeg > 0 &&
@@ -1139,14 +1173,19 @@ RebuildResult rebuildQueue() {
   }
   tailShrinkSeen = 0;
 
+  // İlk dosya ack.log'daki yerden eskiyse daha önce görünmemiş bir dosyadır;
+  // önce o gönderilir. Beklenen dosya listede yoksa kayıptır.
   const bool empty = tailSeg == 0;
-  if (empty && ackSegment == 0) {
-    pendingCount = 0;
-    headHeld = false;
-    if (!removeIfPresent(ACK_PATH) || !removeIfPresent(BAD_PATH)) {
-      return rebuildFail("eski günlük silinemedi");
-    }
-    return REBUILD_DONE;
+  const uint32_t firstSeg = headSeg;
+  headStale = !empty && firstSeg < ackSegment;
+  const bool missingHead =
+      ackSegment > 0 && ackIndex < ACK_SKIPPED && !headStale && (empty || firstSeg > ackSegment);
+  if (retired && !empty && (firstSeg == ackSegment || tailSeg == ackSegment)) {
+    return rebuildFail("biten dosya yeniden göründü");
+  }
+  if (empty || tailSeg < ackSegment) {
+    tailSeg = ackSegment + 1;  // Kullanılmış numaraya yazılmaz.
+    tailBytes = 0;
   }
 
   // Yarım kalan son kaydı 512 bayta tamamla; CRC tutmadığı için atlanacaktır.
@@ -1160,27 +1199,31 @@ RebuildResult rebuildQueue() {
     if (!sdAppend(path, recordBuffer, missing)) return rebuildFail("yarım kayıt onarılamadı");
     tailBytes += missing;
     records++;
-    if (headSeg == tailSeg) firstBytes = tailBytes;
+    if (firstSeg == tailSeg) firstBytes = tailBytes;
   }
   tailCount = tailBytes / QUEUE_RECORD_BYTES;
 
-  // ack.log'un gösterdiği baş dosya listede yoksa kayıptır.
-  const uint32_t firstSeg = headSeg;
-  const bool missingHead = ackSegment > 0 && (empty || firstSeg > ackSegment);
   if (missingHead) {
     headSeg = ackSegment;
     firstBytes = 0;
-    if (empty) tailSeg = headSeg + 1;
+  } else if (empty) {
+    headSeg = tailSeg;
   }
-  if (headSeg == ackSegment) headIndex = ackIndex;
+  uint32_t line = 0;
+  if (!loadAck(headSeg, line, headIndex)) return rebuildFail("ack.log okunamadı");
+  if (headIndex >= ACK_RENAME) {
+    return finishRetire(headSeg, headIndex, true) ? REBUILD_AGAIN
+                                                  : rebuildFail("biten dosya kaldırılamadı");
+  }
+  if (headIndex >= ACK_SKIPPED) headIndex -= ACK_SKIPPED;
   const uint32_t present = firstBytes / QUEUE_RECORD_BYTES;
   const uint32_t finished = headIndex < present ? headIndex : present;
   pendingCount = records - finished;
 
-  if (headSeg < ackSegment) {
-    // Bitmiş veya kayıp sayılmış eski bir dosya yeniden göründü. Kısaysa bile
-    // bekletilmez: kayıtları bir daha gönderilir, yinelenenleri sunucu eler.
-    headShort = headSeg < tailSeg && firstBytes != SEGMENT_BYTES;
+  if (headStale) {
+    // Kısaysa bile bekletilmez: kalan kayıtları gönderilir, yinelenenleri
+    // sunucu eler.
+    headShort = firstBytes != SEGMENT_BYTES;
     headBytes = firstBytes;
   } else if (missingHead || headIndex > present ||
              (headSeg < tailSeg && firstBytes != SEGMENT_BYTES)) {
@@ -1202,8 +1245,7 @@ RebuildResult rebuildQueue() {
       setAsideCount++;
       Serial.printf("[SD] dosya %lu kalıcı olarak kayıp; atlandı (toplam %lu).\n",
                     (unsigned long)headSeg, (unsigned long)setAsideCount);
-      const bool saved = empty ? appendAck(headSeg, ACK_LAST_DELETE) : appendAck(firstSeg, 0);
-      if (!saved) return rebuildFail("ack yazılamadı");
+      if (!appendAck(headSeg, ACK_SKIPPED + headIndex)) return rebuildFail("ack yazılamadı");
       headHeld = false;
       return REBUILD_AGAIN;
     }
@@ -1214,8 +1256,8 @@ RebuildResult rebuildQueue() {
   }
   headHeld = false;
 
-  if (headSeg != ackSegment &&
-      (!removeIfPresent(ACK_PATH) || !appendAck(headSeg, 0))) {
+  const bool recorded = headSeg == ackSegment && ackIndex < ACK_SKIPPED;
+  if (!empty && !headStale && !recorded && !appendAck(headSeg, headIndex)) {
     return rebuildFail("ack yazılamadı");
   }
   return settleHead() ? REBUILD_DONE : rebuildFail("baştaki dosya doğrulanamadı");
@@ -1271,12 +1313,8 @@ bool enqueueSample(const String &body) {
            (unsigned long)crc32Of(recordBuffer + 9, QUEUE_RECORD_BYTES - 9));
   memcpy(recordBuffer, crcText, 8);
 
-  const bool wasEmpty = headSeg > tailSeg;
-  if (wasEmpty) {
-    tailSeg = headSeg;
-    headIndex = 0;
-    tailCount = 0;
-  } else if (tailCount >= QUEUE_SEGMENT_RECORDS) {
+  const bool wasEmpty = headSeg == tailSeg && tailCount == 0;
+  if (tailCount >= QUEUE_SEGMENT_RECORDS) {
     tailSeg++;
     tailCount = 0;
   }
@@ -1293,7 +1331,7 @@ bool enqueueSample(const String &body) {
   knownTailSeg = tailSeg;
   knownTailCount = tailCount;
   // Kaybolursa fark edilsin diye yeni kuyruğun ilk dosyası da kayda geçer.
-  if (wasEmpty && !appendAck(headSeg, 0)) return sdFail("ack yazılamadı");
+  if (wasEmpty && !recordHead(headSeg)) return sdFail("ack yazılamadı");
   sdRetryMs = SD_RETRY_MIN_MS;
   return true;
 }
@@ -1324,7 +1362,7 @@ bool ackHead() {
   stalledCycles = 0;
   if (!appendAck(headSeg, headIndex)) return sdFail("ack yazılamadı");
   if (!settleHead()) return sdFail("baştaki dosya doğrulanamadı");
-  if (pendingCount == 0 && headSeg <= tailSeg) {
+  if (pendingCount == 0 && (headSeg < tailSeg || tailCount > 0)) {
     // Açılıştaki listede bir dosya görünmemiş; yeniden bağlanınca sayılır.
     return sdFail("bekleyen sayısı dosyalarla uyuşmuyor");
   }
@@ -1442,6 +1480,12 @@ void noteAccepted() {
     triesLoaded = false;  // Yazılamayan sayım geçersizdir, karttan yeniden okunur.
     sdFail("try.log yazılamadı");
   }
+}
+
+/* Dışlanan bir hata veya kopma: iki hata arasındaki süre kanıt sayılmaz. */
+void breakEvidence() {
+  triesTimed = false;
+  failurePending = false;
 }
 
 bool triesExhausted() {
@@ -1565,14 +1609,14 @@ bool sendHead(uint16_t timeoutMs, uint8_t handshakeSeconds) {
   if (status == POST_RATE_LIMITED) return false;
 
   backoffFail(backlogBackoff, status);
-  if (status > 0) {
-    stalledCycles = 0;  // Sunucuya ulaşıldı; engel bağlantı hızı değil.
-    if (status != 401 && status != 429 && acceptedOnce &&
-        (millis() - lastAcceptedAt) <= POISON_EVIDENCE_MS) {
-      failurePending = true;
-      failureAt = millis();
-      triesStatus = status;
-    }
+  if (status > 0) stalledCycles = 0;  // Sunucuya ulaşıldı; engel bağlantı hızı değil.
+  if (status > 0 && status != 401 && status != 429 && acceptedOnce &&
+      (millis() - lastAcceptedAt) <= POISON_EVIDENCE_MS) {
+    failurePending = true;
+    failureAt = millis();
+    triesStatus = status;
+  } else {
+    breakEvidence();
   }
   Serial.printf("[SD] örnek kuyrukta kaldı, %lu sn beklenecek.\n",
                 (unsigned long)(backlogBackoff.delayMs / 1000));
@@ -1665,6 +1709,9 @@ void maintainWiFi() {
 
   if (wasWiFiConnected) {
     wasWiFiConnected = false;
+#if USE_SD_CARD
+    breakEvidence();
+#endif
     Serial.println("[WiFi] bağlantı koptu.");
   }
 
@@ -1778,6 +1825,7 @@ void takeAndSendSample() {
       if (!sdReady || !storeRejected(status, buildPayload(sample, false))) lostCount++;
     } else {
       backoffFail(liveBackoff, status);
+      breakEvidence();
       keepUnsentSample(sample);
     }
 #endif
