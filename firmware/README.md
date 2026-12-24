@@ -352,7 +352,7 @@ aynı `sampleId`'yi ikinci kez kaydetmez.
 | Alan | Değer | Anlamı |
 | --- | --- | --- |
 | `wifiRssi` | tam sayı (dBm) veya `null` | Sinyal gücü; okunamazsa `null` |
-| `sdOk` | `true` / `false` / `null` | `true`: kart çalışıyor. `false`: bu açılışta çalışan kart hata verdi ve henüz yeniden bağlanamadı. `null`: `USE_SD_CARD 0` ya da kart hiç bulunamadı |
+| `sdOk` | `true` / `false` / `null` | `true`: kart çalışıyor. `false`: bu açılışta çalışan kart hata verdi ve henüz yeniden bağlanamadı ya da kuyruğun baştaki dosyası kısa/kayıp görünüyor. `null`: `USE_SD_CARD 0` ya da kart hiç bulunamadı |
 | `tankOk` | `true` / `false` / `null` | `true`: su yeterli. `false`: su düşük. `null`: `USE_TANK_SENSOR 0` ya da henüz kararlı okuma yok |
 | `uptimeSeconds` | tam sayı | Son açılıştan beri geçen saniye |
 | `pendingSamples` | tam sayı | Kartta gönderilmeyi bekleyen örnek; kart yoksa veya bağlı değilse `0` |
@@ -373,10 +373,12 @@ böylece eski bir durum güncel durumun yerine geçmez.
   önceki `red.old` silinir. Bu dosyalar otomatik olarak yeniden gönderilmez.
 - **Sürekli hata alan tek örnek:** Sunucu diğer örnekleri kabul ederken aynı
   örnek 409 veya 5xx gibi bir hata almayı sürdürürse, en az 10 deneme ve en
-  az 30 dakika sonra `red.txt` dosyasına taşınır. Sayaç kartta
-  (`/saksi/try.log`) tutulur, yeniden başlatmada silinmez. Bir hata ancak
+  az 30 dakikalık kanıttan sonra `red.txt` dosyasına taşınır. Bir hata ancak
   öncesindeki ve sonrasındaki 60 saniye içinde başka bir örnek 2xx aldıysa
-  sayılır. Genel kesinti, 401, 429 ve ağ hataları sayılmaz; örnek süresiz bekler.
+  sayılır. Süreye yalnızca başka örneklerin kabul edildiği aralıklar eklenir;
+  60 saniyeyi aşan kabulsüz boşluk ve yeniden başlatma süreye katılmaz. Sayaç
+  karttadır (`/saksi/try.log`); karta yazılamayan sayım geçersizdir. Genel
+  kesinti, 401, 429 ve ağ hataları sayılmaz; örnek süresiz bekler.
 - **`red.txt` yazılamazsa:** Kart arızalı sayılır, `sdOk` `false` olur ve
   örnek yeniden POST edilmez. Yazılabilene kadar kuyruk da kullanılmaz.
 - **Saat yoksa:** Örnek saklanmaz, çünkü sunucu ona varış zamanını yazardı.
@@ -388,14 +390,20 @@ böylece eski bir durum güncel durumun yerine geçmez.
 - **Hız:** Canlı örnekler ve yeniden denemeler dahil hiçbir 60 saniyede 24'ten
   fazla istek başlatılmaz (sunucu sınırı 30). Tavana takılan canlı örnek
   kuyruğa girer. Hızlı bağlantıda bir saatlik kesinti kabaca 70 dakikada erir.
+  Sayaç yeniden başlatmada sıfırlanır; bu yüzden açılıştan sonraki ilk 60
+  saniyede kuyruktan gönderim yapılmaz ve canlı örnek tek kez denenir.
 - **İlerleme garantisi:** Normalde önce canlı örnek gönderilir. Kuyruk iki
   döngü ilerlemezse üçüncü döngü kuyruğa ayrılır: yeni örnek kuyruğun sonuna
   eklenir, en eski kayıt gönderilir ve zaman yeterse ikincisi de gider. Yani
-  sunucuya ulaşılabildiği, saat ayarlı olduğu ve kart çalıştığı sürece
-  bekleme süreleri dışında en eski kayıt en geç üç döngüde bir denenir.
+  sunucuya ulaşılabildiği ve kuyruk okunabildiği sürece, ilk 60 saniye ve hata
+  sonrası beklemeler dışında, en eski kayıt en geç üç döngüde bir denenir.
   İstek başına yaklaşık 3,5 saniyeye kadar kuyruk erir. Daha yavaş bağlantıda
   kayıtlar sırayla gitmeye devam eder ama kuyruk kısalmaz; istekler 5 saniyeyi
   aşarsa ölçüm aralığı da uzar.
+- **Garanti saate bağlı değildir:** NTP oturmadıysa yeni örnek kuyruğa giremez.
+  Kuyruğa ayrılan döngüde önce en eski kayıt, süre kalırsa ardından yeni örnek
+  canlı gönderilir. İstek başına yaklaşık 3,5 saniyeden yavaş bağlantıda süre
+  kalmaz; o döngünün örneği (en fazla üçte biri) atlanır ve sayılır.
 - **Gecikme sınırı:** Gönderim ölçümle aynı döngüde yapılır. Kuyruğa ayrılan
   döngü sıradaki ölçümü yaklaşık 2 saniye geciktirebilir; ölçüm atlanmaz.
   Takılan bir istek daha uzun geciktirebilir ve ölçüm atlatabilir.
@@ -407,9 +415,26 @@ böylece eski bir durum güncel durumun yerine geçmez.
   kuyruk ilerlemez, kart arızalı işaretlenir ve 5–60 saniye arayla yeniden
   bağlanır. Kart çalışmazken firmware kartsız sürüm gibi davranır.
 
+- **Kısa veya kayıp kuyruk dosyası:** Kuyruk 512 kayıtlık dosyalardan oluşur ve
+  son dosya dışındakiler tam dolu olmalıdır. Bir dosya ancak bittiği
+  `ack.log` dosyasına yazıldıktan sonra silinir. Baştaki dosya kısa veya kayıp
+  görünürse:
+  1. Hiçbir şey silinmez, baştan gönderim durur, `sdOk` `false` olur. Yeni
+     örnekler kuyruğun sonuna yazılmaya devam eder.
+  2. Kart yeniden bağlanıp tekrar bakılır; gözlemler `/saksi/bad.log`
+     dosyasında tutulur. Sorun geçiciyse kuyruk kaldığı yerden sürer.
+  3. Aynı durum en az üç gözlemde ve iki ayrı açılışta görülürse kalıcı sayılır.
+     Kısa dosyanın okunabilen kayıtları gönderilir, sonra dosya silinmez,
+     `q….b00` adıyla kenara alınır. Kayıp dosya atlanır. İkisi de seri portta
+     yazılır ve sayılır; yalnızca dosyada artık bulunmayan kayıtlar kaybolur.
+  4. Cihaz hiç kapatılmazsa, 30 dakika sonra WiFi bağlıyken **kendini bir kez
+     yeniden başlatır**. Yazılımla başlatılmış bir açılışta bu en erken 24 saat
+     sonra tekrarlanır.
+
 **Kartı yalnızca cihazın gücü kesikken takıp çıkarın.** Çalışırken çıkarmak
 dosya sistemini bozabilir. Kartı FAT32 biçimlendirin; `/saksi` klasöründeki
-`q*.dat`, `ack.log` ve `try.log` dosyalarını elle değiştirmeyin.
+`q*.dat`, `ack.log`, `try.log` ve `bad.log` dosyalarını elle değiştirmeyin.
+Kenara alınan `q*.b*` dosyaları incelendikten sonra silinebilir.
 
 ### 7.3 Sunucu denemesi (firmware'den önce)
 
