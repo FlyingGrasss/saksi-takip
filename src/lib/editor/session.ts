@@ -76,8 +76,23 @@ export function parseAppOrigin(value: string | undefined, production: boolean): 
   }
 }
 
-export function isSameOrigin(originHeader: string | null, appOrigin: string): boolean {
-  return originHeader !== null && originHeader === appOrigin;
+/**
+ * The site can have more than one address, separated by commas. One bad or mixed
+ * entry closes them all, because the cookie name depends on the scheme.
+ */
+export function parseAppOrigins(value: string | undefined, production: boolean): string[] | null {
+  const origins: string[] = [];
+  for (const part of (value ?? "").split(",")) {
+    const origin = parseAppOrigin(part.trim(), production);
+    if (!origin) return null;
+    origins.push(origin);
+  }
+  const secure = origins.filter((origin) => origin.startsWith("https://")).length;
+  return secure === 0 || secure === origins.length ? origins : null;
+}
+
+export function isSameOrigin(originHeader: string | null, appOrigins: readonly string[]): boolean {
+  return originHeader !== null && appOrigins.includes(originHeader);
 }
 
 const REDIRECT_PATTERN =

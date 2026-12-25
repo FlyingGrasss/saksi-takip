@@ -50,7 +50,7 @@ export async function POST(request: Request): Promise<Response> {
   const config = getEditorConfig();
   if (!config) return unavailable();
 
-  if (!isSameOrigin(request.headers.get("origin"), config.origin)) {
+  if (!isSameOrigin(request.headers.get("origin"), config.origins)) {
     return originRejected();
   }
 

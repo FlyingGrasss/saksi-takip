@@ -7,7 +7,7 @@ import { isPasswordHash } from "./password";
 import {
   isSameOrigin,
   isValidCsrf,
-  parseAppOrigin,
+  parseAppOrigins,
   sessionCookie,
   verifySessionToken,
   type SessionKeys,
@@ -17,7 +17,7 @@ import {
 export type EditorSession = { csrfToken: string };
 export type EditorGuardResult = { ok: true } | { ok: false; response: Response };
 export type EditorConfig = SessionKeys & {
-  origin: string;
+  origins: string[];
   cookie: ReturnType<typeof sessionCookie>;
 };
 
@@ -25,15 +25,15 @@ export type EditorConfig = SessionKeys & {
 export function getEditorConfig(): EditorConfig | null {
   const passwordHash = process.env.EDITOR_PASSWORD_HASH ?? "";
   const secret = process.env.EDITOR_SESSION_SECRET ?? "";
-  const origin = parseAppOrigin(
+  const origins = parseAppOrigins(
     process.env.APP_ORIGIN,
     process.env.NODE_ENV === "production",
   );
 
-  if (!origin || !isPasswordHash(passwordHash) || Buffer.byteLength(secret) < 32) {
+  if (!origins || !isPasswordHash(passwordHash) || Buffer.byteLength(secret) < 32) {
     return null;
   }
-  return { passwordHash, secret, origin, cookie: sessionCookie(origin) };
+  return { passwordHash, secret, origins, cookie: sessionCookie(origins[0]) };
 }
 
 export function originRejected(): Response {
@@ -66,7 +66,7 @@ export async function requireEditorRequest(request: Request): Promise<EditorGuar
     };
   }
 
-  if (!isSameOrigin(request.headers.get("origin"), config.origin)) {
+  if (!isSameOrigin(request.headers.get("origin"), config.origins)) {
     return { ok: false, response: originRejected() };
   }
 

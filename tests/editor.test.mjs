@@ -15,6 +15,7 @@ import {
   isSameOrigin,
   isValidCsrf,
   parseAppOrigin,
+  parseAppOrigins,
   safeRedirectPath,
   SESSION_SECONDS,
   sessionCookie,
@@ -103,7 +104,7 @@ test("CSRF token belongs to one session", () => {
 
 test("origin must match exactly", () => {
   const origin = "https://saksi.example";
-  assert.equal(isSameOrigin(origin, origin), true);
+  assert.equal(isSameOrigin(origin, [origin]), true);
   for (const bad of [
     null,
     "null",
@@ -112,7 +113,7 @@ test("origin must match exactly", () => {
     "https://saksi.example.evil.test",
     "https://a.saksi.example",
   ]) {
-    assert.equal(isSameOrigin(bad, origin), false);
+    assert.equal(isSameOrigin(bad, [origin, "https://other.example"]), false);
   }
 
   assert.equal(parseAppOrigin(origin, true), origin);
@@ -125,6 +126,18 @@ test("origin must match exactly", () => {
   for (const bad of [undefined, "", "saksi.example", `${origin}/`, "http://localhost:3000"]) {
     assert.equal(parseAppOrigin(bad, true), null);
   }
+});
+
+test("several addresses must each be exact, and one bad entry closes all", () => {
+  const [a, b] = ["https://saksi.example", "https://other.example"];
+  assert.deepEqual(parseAppOrigins(a, true), [a]);
+  assert.deepEqual(parseAppOrigins(`${a}, ${b}`, true), [a, b]);
+  assert.equal(isSameOrigin(b, [a, b]), true);
+  assert.equal(isSameOrigin(`${a},${b}`, [a, b]), false);
+  for (const bad of [undefined, "", ",", `${a},`, `${a},${b}/`, `${a},*`, `${a},http://localhost:3000`]) {
+    assert.equal(parseAppOrigins(bad, true), null);
+  }
+  assert.equal(parseAppOrigins(`${a},http://localhost:3000`, false), null);
 });
 
 test("redirect targets stay inside the app", () => {

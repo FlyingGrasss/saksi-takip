@@ -1,6 +1,7 @@
 # Saksı Takip
 
-**Canlı:** <https://saksi-takip.vercel.app> · **Depo:**
+**Canlı:** <https://saksi.balogrenci.org> (yedek:
+<https://saksi-takip.vercel.app>; bazı ağlar `vercel.app` adreslerini engeller) · **Depo:**
 <https://github.com/FlyingGrasss/saksi-takip>
 
 Üst çubuktaki **Demo / Canlı** düğmesi sentetik seri ile veritabanındaki gerçek
@@ -183,7 +184,7 @@ oturumların hepsi kapanır.
 | `DEMO_MODE` | Hayır | `1` sentetik veri, `0` gerçek veritabanı |
 | `EDITOR_PASSWORD_HASH` | Düzenleme için | Ortak parolanın hash'i; parolanın kendisi değil |
 | `EDITOR_SESSION_SECRET` | Düzenleme için | Oturum çerezlerini imzalayan, en az 32 baytlık rastgele değer |
-| `APP_ORIGIN` | Düzenleme için | Sitenin tam kökeni, ör. `https://saksi.vercel.app` |
+| `APP_ORIGIN` | Düzenleme için | Sitenin tam kökeni, ör. `https://saksi.vercel.app`; birden çok adres virgülle ayrılır |
 | `UPSTASH_REDIS_REST_URL` | Hayır | Vercel'de kalıcı hız sınırı için |
 | `UPSTASH_REDIS_REST_TOKEN` | Hayır | Upstash erişim anahtarı |
 

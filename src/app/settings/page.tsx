@@ -158,7 +158,10 @@ function Code({ children }: { children: ReactNode }) {
 }
 
 function DeviceSection({ settings }: { settings: ExperimentSettingsDto | null }) {
-  const address = ingestAddress(process.env.NEXT_PUBLIC_APP_URL, process.env.APP_ORIGIN);
+  const address = ingestAddress(
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.APP_ORIGIN?.split(",")[0],
+  );
   const rows: Row[] = [
     ["Veri gönderme adresi", address ? <Code key="address">{address}</Code> : NOT_SET],
     ["Sunucudaki cihaz kimliği", <Code key="id">{deviceId()}</Code>],
