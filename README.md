@@ -359,7 +359,7 @@ x-device-token: <INGEST_TOKEN>
 - `sampleId` cihaz başına benzersizdir; aynı kimlik tekrar gelirse kayıt
   çoğalmaz (idempotent yazma).
 - Başarılı yanıt: `2xx` (genellikle `200 {"ok":true}`).
-- `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı (dakikada 30
+- `401` yanlış/eksik token, `400` geçersiz gövde, `429` hız sınırı (dakikada 300
   istek), `500` beklenmeyen hata, `503` sunucuda token veya veritabanı ayarlı
   değil; ölçüm kaydedilmez.
 

@@ -302,9 +302,9 @@ test("no row yet is not an error, and demo never reads the real status", async (
   assert.deepEqual(logs, []);
 });
 
-test("the ingest limit fits live samples plus one stored sample each", async () => {
+test("the ingest limit leaves room to drain a stored backlog", async () => {
   const decisions = [];
-  for (let i = 0; i < 31; i++) decisions.push(await checkIngestRateLimit("limit-test", null));
-  assert.ok(decisions.slice(0, 30).every((decision) => decision.allowed));
-  assert.equal(decisions[30].allowed, false);
+  for (let i = 0; i < 301; i++) decisions.push(await checkIngestRateLimit("limit-test", null));
+  assert.ok(decisions.slice(0, 300).every((decision) => decision.allowed));
+  assert.equal(decisions[300].allowed, false);
 });
