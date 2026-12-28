@@ -2,7 +2,6 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { jsonError } from "@/lib/http";
-import { resolveViewMode } from "@/lib/view-mode";
 import { isPasswordHash } from "./password";
 import {
   isSameOrigin,
@@ -87,19 +86,5 @@ export async function requireEditorRequest(request: Request): Promise<EditorGuar
 
 /** Call first in every route handler that changes stored data. */
 export async function requireEditorWrite(request: Request): Promise<EditorGuardResult> {
-  const result = await requireEditorRequest(request);
-  if (!result.ok) return result;
-
-  if ((await resolveViewMode()) !== "live") {
-    return {
-      ok: false,
-      response: jsonError(
-        "demo_view",
-        "Demo görünümünde kayıt değiştirilemez.",
-        403,
-      ),
-    };
-  }
-
-  return { ok: true };
+  return requireEditorRequest(request);
 }

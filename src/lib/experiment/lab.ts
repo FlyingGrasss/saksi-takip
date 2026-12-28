@@ -176,37 +176,39 @@ function customParameters(parameters: LabParameterDto[]) {
 export type LabTableRow = {
   key: string;
   label: string;
-  /** Null when the parameter was not measured. */
-  measured: { value: string; unit: string | null; method: string } | null;
+  measured: { value: string; unit: string | null; method: string };
 };
 
 const PARAMETER_GROUPS = Object.keys(LAB_GROUP_LABELS) as LabParameterGroup[];
 
-function toTableRow(key: string, label: string, parameter?: LabParameterDto): LabTableRow {
+function toTableRow(label: string, parameter: LabParameterDto): LabTableRow {
   return {
-    key,
+    key: parameter.key,
     label,
-    measured: parameter
-      ? { value: labValueText(parameter), unit: parameter.unit, method: parameter.method }
-      : null,
+    measured: {
+      value: labValueText(parameter),
+      unit: parameter.unit,
+      method: parameter.method,
+    },
   };
 }
 
-/** Every standard parameter, measured or not, followed by the custom ones. */
+/** Measured standard parameters in their usual order, followed by the custom ones. */
 export function labTableGroups(parameters: LabParameterDto[]) {
   const byKey = new Map(parameters.map((parameter) => [parameter.key, parameter]));
   const groups: Array<{ title: string; rows: LabTableRow[] }> = PARAMETER_GROUPS.map((group) => ({
     title: LAB_GROUP_LABELS[group],
-    rows: LAB_PARAMETERS.filter((meta) => meta.group === group).map((meta) =>
-      toTableRow(meta.key, meta.label, byKey.get(meta.key)),
-    ),
-  }));
+    rows: LAB_PARAMETERS.flatMap((meta) => {
+      const parameter = meta.group === group ? byKey.get(meta.key) : undefined;
+      return parameter ? [toTableRow(meta.label, parameter)] : [];
+    }),
+  })).filter((group) => group.rows.length > 0);
 
   const custom = customParameters(parameters);
   if (custom.length > 0) {
     groups.push({
       title: "Özel parametreler",
-      rows: custom.map((item) => toTableRow(item.key, labParameterLabel(item), item)),
+      rows: custom.map((item) => toTableRow(labParameterLabel(item), item)),
     });
   }
   return groups;

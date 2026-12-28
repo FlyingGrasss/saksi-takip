@@ -4,7 +4,6 @@ import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { Card, PageHeader, Pill } from "@/components/ui";
 import { deviceId } from "@/lib/readings";
-import { resolveViewMode } from "@/lib/view-mode";
 
 export const metadata: Metadata = {
   title: "Kurulum",
@@ -125,12 +124,12 @@ const PROBLEMS: Array<{ sign: string; fix: string }> = [
 const ENV_VARS: Array<{
   name: string;
   description: string;
-  tag: "Zorunlu" | "Canlı modda" | "Opsiyonel";
+  tag: "Zorunlu" | "Opsiyonel";
 }> = [
   {
     name: "INGEST_TOKEN",
     description:
-      "Cihazdan gelen ölçüm isteklerini doğrulayan paylaşılan anahtar. Canlı modda zorunlu.",
+      "Cihazdan gelen ölçüm isteklerini doğrulayan paylaşılan anahtar.",
     tag: "Zorunlu",
   },
   {
@@ -142,19 +141,13 @@ const ENV_VARS: Array<{
   {
     name: "DATABASE_URL",
     description:
-      "Supabase PostgreSQL bağlantısı. Canlı kayıtlar bu veritabanına yazılır ve buradan okunur.",
-    tag: "Canlı modda",
+      "Supabase PostgreSQL bağlantısı. Site her zaman canlı çalışır; bütün kayıtlar bu veritabanına yazılır ve buradan okunur.",
+    tag: "Zorunlu",
   },
   {
     name: "DIRECT_URL",
     description:
       "Prisma CLI ve migration için doğrudan veritabanı bağlantısı; uygulama çalışma zamanında kullanılmaz.",
-    tag: "Opsiyonel",
-  },
-  {
-    name: "DEMO_MODE",
-    description:
-      "Açılış görünümü: 1 demo, 0 canlı. Cihaz verisi, veritabanı tanımlıysa her iki görünümde de kaydedilir.",
     tag: "Opsiyonel",
   },
   {
@@ -234,7 +227,6 @@ export default async function SetupPage() {
   const baseUrl = resolveBaseUrl(process.env.NEXT_PUBLIC_APP_URL, host);
   const endpoint = `${baseUrl}/api/ingest`;
 
-  const demo = (await resolveViewMode()) === "demo";
   const tokenConfigured = Boolean(process.env.INGEST_TOKEN);
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const id = deviceId();
@@ -374,8 +366,7 @@ export default async function SetupPage() {
               <Link href="/" className={linkClass}>
                 Panel
               </Link>{" "}
-              sayfasını açın ve üstteki düğmeden <Strong>Canlı</Strong> görünümü seçin. Demo
-              görünümündeki sayılar örnektir.
+              sayfasını açın.
             </li>
             <li>
               <Strong>Cihaz (ESP32)</Strong> kartında <Strong>Çevrimiçi</Strong> yazmalı.
@@ -436,15 +427,9 @@ export default async function SetupPage() {
             <div className="rounded-xl border border-line px-4 py-3">
               <p className="text-xs font-medium text-muted">Çalışma modu</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                <Pill tone={demo ? "neutral" : "live"}>{demo ? "Demo" : "Canlı"}</Pill>
-                <span className="text-xs text-muted">
-                  {demo ? "Sentetik veri" : "Gerçek ölçüm"}
-                </span>
+                <Pill tone="live">Canlı</Pill>
+                <span className="text-xs text-muted">Gerçek ölçüm</span>
               </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                Üst çubuktaki Demo / Canlı düğmesi yalnızca görünümü değiştirir. Cihaz verisi her
-                iki görünümde de kaydedilir.
-              </p>
             </div>
 
             <div className="rounded-xl border border-line px-4 py-3">

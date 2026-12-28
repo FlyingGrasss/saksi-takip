@@ -2,23 +2,15 @@ import { connection } from "next/server";
 import { safeErrorCode } from "@/lib/experiment/pots";
 import { jsonError } from "@/lib/http";
 import { encodeReportCsv } from "@/lib/reports/csv";
-import {
-  CSV_TYPE,
-  XLSX_TYPE,
-  demoResponse,
-  fileResponse,
-  unreadableResponse,
-} from "@/lib/reports/http";
+import { CSV_TYPE, XLSX_TYPE, fileResponse, unreadableResponse } from "@/lib/reports/http";
 import { isSectionKey, loadReport } from "@/lib/reports/load";
 import { parseReportPeriod } from "@/lib/reports/period";
 import { reportFileName } from "@/lib/reports/table";
 import { encodeReportXlsx } from "@/lib/reports/xlsx";
-import { resolveViewMode } from "@/lib/view-mode";
 
 /** The workbook, or with `bolum` one section as CSV. */
 export async function GET(request: Request): Promise<Response> {
   await connection();
-  if ((await resolveViewMode()) === "demo") return demoResponse();
 
   const query = new URL(request.url).searchParams;
   const now = new Date();

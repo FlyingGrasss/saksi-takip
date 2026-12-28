@@ -17,7 +17,7 @@ export type LastValid = Record<SensorKey, StampedValue | null> & {
   electrodeMv: (StampedValue | null)[];
 };
 
-export type RangeMinutes = 60 | 360 | 1440 | 10080;
+export type RangeMinutes = 1 | 5 | 10 | 30 | 60 | 360 | 1440 | 10080;
 
 export type Snapshot = {
   mode: "demo" | "live";

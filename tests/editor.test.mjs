@@ -423,7 +423,7 @@ test("login route answers 429 and 503 with Retry-After", async (t) => {
   assert.equal(limited.headers.get("retry-after"), "42");
 });
 
-test("logout works in demo view, data writes do not", async (t) => {
+test("a stale demo cookie blocks neither editor writes nor logout", async (t) => {
   const config = await setup(t);
   const { POST } = await import("../src/app/api/editor/logout/route.ts");
   const { requireEditorWrite } = await import("../src/lib/editor/guard.ts");
@@ -436,10 +436,8 @@ test("logout works in demo view, data writes do not", async (t) => {
       headers: { origin: ORIGIN, "x-csrf-token": token },
     });
 
-  const write = await requireEditorWrite(request(csrf));
-  assert.equal(write.ok, false);
-  assert.equal(write.response.status, 403);
-  assert.equal((await write.response.json()).code, "demo_view");
+  assert.deepEqual(await requireEditorWrite(request(csrf)), { ok: true });
+  assert.equal((await requireEditorWrite(request("wrong"))).ok, false);
 
   assert.equal((await POST(request("wrong"))).status, 403);
   assert.equal(runtime.written.length, 0);
@@ -448,7 +446,4 @@ test("logout works in demo view, data writes do not", async (t) => {
     [runtime.written[0].name, runtime.written[0].value, runtime.written[0].options.maxAge],
     [COOKIE, "", 0],
   );
-
-  runtime.cookies.set("gorunum", "canli");
-  assert.deepEqual(await requireEditorWrite(request(csrf)), { ok: true });
 });

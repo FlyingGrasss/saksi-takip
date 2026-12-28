@@ -18,7 +18,6 @@ import {
   type LabSample,
   type SampleLabels,
 } from "@/lib/experiment/lab";
-import { resolveViewMode } from "@/lib/view-mode";
 import { LabResultActions, LabWorkspace } from "./lab-actions";
 import { listLabResults, listPotNames } from "./server";
 import { secondaryButton } from "./styles";
@@ -88,11 +87,9 @@ function ParameterTables({ result }: { result: LabResultDto }) {
             <th scope="row" className="px-2 py-1.5 font-normal text-ink">
               {label}
             </th>
-            <td className={cn("tabular px-2 py-1.5", measured ? "text-ink" : "text-muted")}>
-              {measured?.value ?? "Veri yok"}
-            </td>
-            <td className="px-2 py-1.5 text-muted">{measured?.unit ?? "—"}</td>
-            <td className="px-2 py-1.5 text-muted">{measured?.method ?? "—"}</td>
+            <td className="tabular px-2 py-1.5 text-ink">{measured.value}</td>
+            <td className="px-2 py-1.5 text-muted">{measured.unit ?? "—"}</td>
+            <td className="px-2 py-1.5 text-muted">{measured.method}</td>
           </tr>
         ))}
       </tbody>
@@ -119,12 +116,16 @@ function LabResultCard({ result, label }: { result: LabResultDto; label: string 
           </a>
         ) : null}
       </div>
-      <details className="mt-2">
-        <summary className="cursor-pointer py-1.5 text-sm font-medium text-ink">
-          Parametreler ({result.parameters.length} ölçüm)
-        </summary>
-        <ParameterTables result={result} />
-      </details>
+      {result.parameters.length > 0 ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer py-1.5 text-sm font-medium text-ink">
+            Parametreler ({result.parameters.length} ölçüm)
+          </summary>
+          <ParameterTables result={result} />
+        </details>
+      ) : (
+        <p className="mt-2 py-1.5 text-sm font-medium text-ink">Parametreler (0 ölçüm)</p>
+      )}
     </Card>
   );
 }
@@ -135,21 +136,7 @@ export default async function LabResultsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await connection();
-  const [query, mode] = await Promise.all([searchParams, resolveViewMode()]);
-  const header = <PageHeader title="Laboratuvar" description="Toprak analizi sonuçları" />;
-
-  if (mode === "demo") {
-    return (
-      <div>
-        {header}
-        <EmptyState
-          title="Demo görünümündesiniz"
-          description="Laboratuvar kayıtları yalnızca canlı görünümde gösterilir. Demo için örnek sonuç üretilmez."
-        />
-      </div>
-    );
-  }
-
+  const query = await searchParams;
   const sample = parseSample(query.sample);
   const after = parseCursor(query.after);
   const [{ items, nextCursor }, pots, editor] = await Promise.all([
@@ -161,7 +148,7 @@ export default async function LabResultsPage({
 
   return (
     <div>
-      {header}
+      <PageHeader title="Laboratuvar" description="Toprak analizi sonuçları" />
       <LabWorkspace csrfToken={editor?.csrfToken ?? null} labels={labels}>
         <SampleFilter active={sample} labels={labels} />
 

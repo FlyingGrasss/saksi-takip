@@ -1,16 +1,21 @@
 import "server-only";
 
 import { buildDemoReadings, demoStepMinutes } from "./demo";
+import { RANGE_MINUTES } from "./format";
 import { POTS } from "./pots";
 import type { RangeMinutes, Reading, SensorKey, Snapshot, StampedValue } from "./types";
 
 // One stored sample every 5 s would be 120k rows for 7 days, so the series is
 // time-bucketed in Postgres. The buckets stay well under the chart's point budget.
-const STEP_MINUTES: Record<RangeMinutes, number> = {
-  60: 1,
-  360: 3,
-  1440: 10,
-  10080: 60,
+const STEP_SECONDS: Record<RangeMinutes, number> = {
+  1: 5,
+  5: 10,
+  10: 30,
+  30: 60,
+  60: 60,
+  360: 180,
+  1440: 600,
+  10080: 3600,
 };
 
 type BucketRow = {
@@ -27,13 +32,6 @@ type BucketRow = {
   e6: number | null;
 };
 
-export function isDemoMode() {
-  const flag = process.env.DEMO_MODE?.toLowerCase();
-  if (flag === "1" || flag === "true" || flag === "yes") return true;
-  if (flag === "0" || flag === "false" || flag === "no") return false;
-  return !process.env.DATABASE_URL;
-}
-
 export function hasDatabase() {
   return Boolean(process.env.DATABASE_URL);
 }
@@ -42,12 +40,10 @@ export function deviceId() {
   return process.env.DEVICE_ID ?? "esp32-main";
 }
 
+/** Missing means the 60 minute default; anything but an exact supported value is null. */
 export function normalizeRange(value: string | null | undefined): RangeMinutes | null {
-  const parsed = Number(value ?? 60);
-  if (parsed === 60 || parsed === 360 || parsed === 1440 || parsed === 10080) {
-    return parsed;
-  }
-  return null;
+  if (value === null || value === undefined) return 60;
+  return RANGE_MINUTES.find((minutes) => String(minutes) === value) ?? null;
 }
 
 function toReading(row: BucketRow): Reading {
@@ -67,12 +63,11 @@ function toReading(row: BucketRow): Reading {
 
 export async function getSnapshot(
   rangeMinutes: RangeMinutes = 60,
-  mode?: Snapshot["mode"],
+  mode: Snapshot["mode"] = "live",
 ): Promise<Snapshot> {
   const id = deviceId();
-  const view = mode ?? (isDemoMode() ? "demo" : "live");
 
-  if (view === "demo") {
+  if (mode === "demo") {
     const readings = buildDemoReadings(rangeMinutes);
     const latest = readings[readings.length - 1] ?? null;
     return {
@@ -89,7 +84,7 @@ export async function getSnapshot(
 
   const { prisma } = await import("./db");
   const since = new Date(Date.now() - rangeMinutes * 60_000);
-  const bucketSeconds = STEP_MINUTES[rangeMinutes] * 60;
+  const bucketSeconds = STEP_SECONDS[rangeMinutes];
 
   // The device sends exactly 0 mV for a channel it could not read, so buckets skip it.
   const [buckets, newest] = await Promise.all([
@@ -153,7 +148,7 @@ export async function getSnapshot(
   return {
     mode: "live",
     deviceId: id,
-    bucketMinutes: STEP_MINUTES[rangeMinutes],
+    bucketMinutes: bucketSeconds / 60,
     readings,
     latest,
     lastSeenSeconds,

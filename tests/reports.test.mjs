@@ -231,9 +231,14 @@ test("raw rows keep every value and too many rows are refused", async () => {
   assert.equal((await quiet(() => get(getRaw, query))).status, 503);
 });
 
-test("demo view never reaches the database", async () => {
+test("reports ignore the view mode, and raw data in demo view never reaches the database", async () => {
   state.mode = "demo";
-  state.tables.pot = { findMany: () => assert.fail("queried in demo view") };
-  assert.equal((await get(getReport, "")).status, 409);
+  state.tables.pot = pots;
+  state.tables.weightEntry = { findMany: async () => [] };
+  const report = await get(getReport, "gun=2026-12-24&bolum=tartimlar");
+  assert.equal(report.status, 200);
+  assert.match(report.headers.get("Content-Disposition"), /gunluk-rapor-2026-12-24-tartimlar\.csv/);
+
+  state.tables.reading = { findMany: () => assert.fail("queried in demo view") };
   assert.equal((await get(getRaw, "from=2026-12-24T00:00&to=2026-12-24T01:00")).status, 409);
 });

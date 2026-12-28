@@ -98,16 +98,22 @@ test("list filter keeps the common sample apart from all samples", () => {
   assert.equal(lab.labListHref("common", "x"), "/lab-results?sample=common&after=x");
 });
 
-test("tables list every standard parameter and append custom ones", () => {
+test("tables list only measured parameters and append custom ones", () => {
   const groups = lab.labTableGroups([
-    stored({ numericValue: "7.25", unit: "pH" }),
     stored({ key: "custom:b", customLabel: "Bor", textValue: "<0,5" }),
+    stored({ numericValue: "7.25", unit: "pH" }),
+    stored({ key: "sand", numericValue: "40", unit: "%" }),
   ]);
-  const rows = groups.flatMap((group) => group.rows);
-  assert.equal(rows.length, LAB_PARAMETERS.length + 1);
-  assert.equal(rows.find((item) => item.key === "ph").measured.value, "7,25");
-  assert.equal(rows.find((item) => item.key === "ec").measured, null);
-  assert.deepEqual(groups.at(-1).rows.map((item) => item.label), ["Bor"]);
+  // Only the main group has measurements, so the other standard groups are left out.
+  assert.deepEqual(
+    groups.map((group) => group.rows.map((item) => item.key)),
+    [["sand", "ph"], ["custom:b"]],
+  );
+  assert.deepEqual(groups[0].rows[1].measured, { value: "7,25", unit: "pH", method: "Saturasyon" });
+  assert.equal(groups[1].title, "Özel parametreler");
+  assert.equal(groups[1].rows[0].label, "Bor");
+  assert.equal(groups[1].rows[0].measured.value, "<0,5");
+  assert.deepEqual(lab.labTableGroups([]), []);
 });
 
 test("what the laboratory reports comes first and nothing was removed", () => {
@@ -116,7 +122,8 @@ test("what the laboratory reports comes first and nothing was removed", () => {
     "organic_carbon", "salinity", "n", "p", "k", "ca", "mg", "fe", "cu", "zn", "mn",
     "field_capacity", "wilting_point", "bulk_density",
   ];
-  const groups = lab.labTableGroups([]);
+  const measured = LAB_PARAMETERS.map(({ key }) => stored({ key, numericValue: "1" }));
+  const groups = lab.labTableGroups(measured.reverse());
   assert.deepEqual(groups[0].rows.map((item) => item.key), main);
   assert.deepEqual(groups.slice(1).flatMap((group) => group.rows.map((item) => item.key)), others);
   assert.deepEqual(lab.labFormState(null).parameters.map((item) => item.key), [...main, ...others]);
