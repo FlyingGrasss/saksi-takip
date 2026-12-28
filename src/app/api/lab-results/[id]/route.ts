@@ -7,6 +7,7 @@ import {
   logLabError,
   notFound,
   readLabRequest,
+  scheduleInterpretation,
   unavailable,
 } from "@/app/lab-results/server";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -17,6 +18,9 @@ import { issueFields } from "@/lib/experiment/lab";
 import { deleteLabResult, updateLabResult, type ChangeResult } from "@/lib/experiment/write";
 import { jsonError, jsonResponse } from "@/lib/http";
 import { resolveViewMode } from "@/lib/view-mode";
+
+/** Leaves room for the AI comment, which runs after the response. */
+export const maxDuration = 60;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -76,6 +80,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
     }
 
     const result = await updateLabResult(prisma, id, input, file?.asset ?? null);
+    if (result.status === "ok") scheduleInterpretation(prisma, id);
     return await changeResponse(prisma, id, result);
   } catch (error) {
     logLabError("update", error);

@@ -97,7 +97,15 @@ function ParameterTables({ result }: { result: LabResultDto }) {
   ));
 }
 
-function LabResultCard({ result, label }: { result: LabResultDto; label: string }) {
+function LabResultCard({
+  result,
+  label,
+  interpretation,
+}: {
+  result: LabResultDto;
+  label: string;
+  interpretation: string | null;
+}) {
   return (
     <Card className="px-4 py-3.5 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -126,6 +134,15 @@ function LabResultCard({ result, label }: { result: LabResultDto; label: string 
       ) : (
         <p className="mt-2 py-1.5 text-sm font-medium text-ink">Parametreler (0 ölçüm)</p>
       )}
+      {interpretation ? (
+        <section className="mt-3 border-t border-line pt-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h4 className="text-sm font-semibold text-ink">Toprak yorumu</h4>
+            <p className="text-xs text-muted">Yapay zekâ yorumudur</p>
+          </div>
+          <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-ink">{interpretation}</p>
+        </section>
+      ) : null}
     </Card>
   );
 }
@@ -139,7 +156,7 @@ export default async function LabResultsPage({
   const query = await searchParams;
   const sample = parseSample(query.sample);
   const after = parseCursor(query.after);
-  const [{ items, nextCursor }, pots, editor] = await Promise.all([
+  const [{ items, nextCursor, interpretations }, pots, editor] = await Promise.all([
     listLabResults(sample, after),
     listPotNames(),
     getEditorSession(),
@@ -165,7 +182,11 @@ export default async function LabResultsPage({
           <ul className="space-y-4">
             {items.map((result) => (
               <li key={result.id}>
-                <LabResultCard result={result} label={labels[sampleOf(result.potId)]} />
+                <LabResultCard
+                  result={result}
+                  label={labels[sampleOf(result.potId)]}
+                  interpretation={interpretations.get(result.id) ?? null}
+                />
                 {editor ? <LabResultActions result={result} csrfToken={editor.csrfToken} /> : null}
               </li>
             ))}

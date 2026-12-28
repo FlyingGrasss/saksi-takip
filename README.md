@@ -171,6 +171,7 @@ oturumların hepsi kapanır.
 | `APP_ORIGIN` | Düzenleme için | Sitenin tam kökeni, ör. `https://saksi.vercel.app`; birden çok adres virgülle ayrılır |
 | `UPSTASH_REDIS_REST_URL` | Hayır | Vercel'de kalıcı hız sınırı için |
 | `UPSTASH_REDIS_REST_TOKEN` | Hayır | Upstash erişim anahtarı |
+| `GEMINI_API_KEY` | Hayır | Laboratuvar sonucu kaydedilince yapay zekâ yorumunu yazar; yoksa yorum oluşmaz |
 
 `INGEST_TOKEN` üretmek için:
 

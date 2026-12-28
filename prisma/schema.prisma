@@ -149,13 +149,29 @@ model LabResult {
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
-  pot        Pot?             @relation(fields: [potId], references: [id], onDelete: Restrict)
-  parameters LabParameter[]
-  asset      ExperimentAsset?
+  pot            Pot?               @relation(fields: [potId], references: [id], onDelete: Restrict)
+  parameters     LabParameter[]
+  asset          ExperimentAsset?
+  interpretation LabInterpretation?
 
   @@index([analysisDate(sort: Desc), id(sort: Desc)])
   @@index([potId, analysisDate(sort: Desc), id(sort: Desc)])
   @@map("lab_results")
+}
+
+/// AI comment on one lab result. It is shown only while `inputHash` matches the
+/// stored values and `publishedAt` is set.
+model LabInterpretation {
+  labResultId String    @id @db.Uuid
+  inputHash   String    @db.Char(64)
+  text        String    @db.VarChar(2000)
+  model       String    @db.VarChar(80)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  publishedAt DateTime? @db.Timestamptz(3)
+
+  labResult LabResult @relation(fields: [labResultId], references: [id], onDelete: Cascade)
+
+  @@map("lab_interpretations")
 }
 
 /// One measured value. Exactly one of `numericValue` and `textValue` is set.

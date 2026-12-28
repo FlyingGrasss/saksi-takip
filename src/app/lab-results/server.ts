@@ -1,9 +1,11 @@
 import "server-only";
 
+import { after } from "next/server";
 import type { z } from "zod";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { prepareLabPdf, type PreparedAsset } from "@/lib/experiment/assets";
 import { readMultipartBody } from "@/lib/experiment/body";
+import { publicInterpretation, refreshInterpretation } from "@/lib/experiment/interpretation";
 import {
   EMPTY_LAB_MESSAGE,
   LAB_PAGE_SIZE,
@@ -47,17 +49,38 @@ export function logLabError(scope: string, error: unknown) {
   });
 }
 
+/** Writes the AI comment after the response, so a slow or failed call never affects the save. */
+export function scheduleInterpretation(prisma: PrismaClient, id: string) {
+  after(async () => {
+    try {
+      await refreshInterpretation(prisma, id);
+    } catch (error) {
+      logLabError("interpretation", error);
+    }
+  });
+}
+
 /** Throws on a database failure, so the error boundary shows instead of an empty list. */
-export async function listLabResults(sample: LabSample | null, after: LabCursor | null) {
+export async function listLabResults(sample: LabSample | null, cursor: LabCursor | null) {
   try {
     const { prisma } = await import("@/lib/db");
     const rows = await prisma.labResult.findMany({
-      where: labListWhere(sample, after),
+      where: labListWhere(sample, cursor),
       orderBy: [{ analysisDate: "desc" }, { id: "desc" }],
       take: LAB_PAGE_SIZE + 1,
-      select: LIST_SELECT,
+      select: {
+        ...LIST_SELECT,
+        interpretation: { select: { inputHash: true, text: true, publishedAt: true } },
+      },
     });
-    return toLabPage(rows.map(toLabResultDto));
+    const results = rows.map(toLabResultDto);
+    const interpretations = new Map(
+      results.map((result, index) => [
+        result.id,
+        publicInterpretation(result.parameters, rows[index].interpretation),
+      ]),
+    );
+    return { ...toLabPage(results), interpretations };
   } catch (error) {
     logLabError("list", error);
     throw new Error("Lab results could not be loaded");
