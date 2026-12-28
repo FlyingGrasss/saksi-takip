@@ -23,6 +23,7 @@ const PARAMETERS = [
   value("texture_class", null, "Tın (L)", null),
   value("organic_matter", null, "≥10,34"),
   value("n", "0.4"),
+  value("lime", "18.19"),
 ];
 const GOOD = [
   "Toprağın bünyesi dengelidir.",
@@ -45,6 +46,7 @@ test("answers with numbers, advice or a wrong length are rejected", () => {
   assert.equal(check([...GOOD, "pH değeri 7,23 ölçülmüştür."]), null);
   assert.equal(check([...GOOD, "Bitki gelişimi için uygundur."]), null);
   assert.equal(check([...GOOD, "GÜBRE gerekmez."]), null);
+  assert.equal(check([...GOOD, "Kireci fazladır."]), null);
   assert.equal(ai.checkInterpretation(null), null);
 });
 
