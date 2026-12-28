@@ -7,7 +7,9 @@ import { RangeTabs, parseRangeMinutes } from "@/components/range-tabs";
 import { Card, EmptyState, PageHeader } from "@/components/ui";
 import {
   RANGE_OPTIONS,
+  formatBucket,
   formatDateTime,
+  formatDateTimeSeconds,
   formatMv,
   formatNumber,
 } from "@/lib/format";
@@ -32,6 +34,8 @@ export default async function HistoryPage({
   const range = parseRangeMinutes(query.minutes, 60);
   const snapshot = await getSnapshot(range, await resolveViewMode());
 
+  // The shortest ranges have several buckets per minute, so HH:MM would repeat.
+  const showSeconds = range < 60;
   const readings = snapshot.readings;
   const rangeLabel =
     RANGE_OPTIONS.find((option) => option.minutes === range)?.label ?? "1 saat";
@@ -80,6 +84,7 @@ export default async function HistoryPage({
                 series={series}
                 ariaLabel={`Son ${rangeLabel} için 6 saksının elektrot gerilimleri (mV)`}
                 dayAxis={range >= 10080}
+                secondAxis={showSeconds}
               />
             </div>
           </Card>
@@ -90,8 +95,8 @@ export default async function HistoryPage({
                 Kova ortalamaları
               </h2>
               <p className="text-xs text-muted">
-                Son {rangeLabel} · {snapshot.bucketMinutes} dk ortalaması · en
-                yeni {rows.length} satır
+                Son {rangeLabel} · {formatBucket(snapshot.bucketMinutes)}{" "}
+                ortalaması · en yeni {rows.length} satır
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -134,7 +139,9 @@ export default async function HistoryPage({
                         scope="row"
                         className="tabular sticky left-0 z-10 whitespace-nowrap border-r border-line bg-surface px-3 py-2 text-left font-normal text-muted"
                       >
-                        {formatDateTime(row.recordedAt)}
+                        {showSeconds
+                          ? formatDateTimeSeconds(row.recordedAt)
+                          : formatDateTime(row.recordedAt)}
                       </th>
                       {POTS.map((pot) => (
                         <td

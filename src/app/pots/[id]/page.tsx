@@ -418,6 +418,7 @@ function ElectrodeSection({
             series={series}
             ariaLabel={`${title} elektrot gerilimi, son ${rangeLabel} (mV)`}
             dayAxis={range >= 10080}
+            secondAxis={range < 60}
           />
         </div>
       </Card>

@@ -4,10 +4,9 @@
 <https://saksi-takip.vercel.app>; bazı ağlar `vercel.app` adreslerini engeller) · **Depo:**
 <https://github.com/FlyingGrasss/saksi-takip>
 
-Üst çubuktaki **Demo / Canlı** düğmesi sentetik seri ile veritabanındaki gerçek
-kayıtlar arasında geçiş yapar; düğme yalnızca veritabanı tanımlıysa görünür.
-Sayfaları görüntülemek için giriş gerekmez, kayıt eklemek ve düzenlemek için
-ortak düzenleme parolası gerekir.
+Site her zaman canlı çalışır ve veritabanındaki gerçek kayıtları gösterir;
+bunun için `DATABASE_URL` zorunludur. Sayfaları
+görüntülemek için giriş gerekmez, kayıt eklemek ve düzenlemek için ortak düzenleme parolası gerekir.
 
 ESP32 tabanlı bir okul projesi: altı saksıdaki bakır/çinko elektrot
 çiftlerinin ürettiği milivolt gerilimlerini, toprak sıcaklığını, toprak nemini
@@ -43,8 +42,8 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
 - **Laboratuvar sonuçları:** `/lab-results` sayfasında bir saksıya veya ortak
   numuneye ait analizler; laboratuvar, tarih, parametre, birim, yöntem ve
   isteğe bağlı PDF raporu.
-- **Geçmiş + CSV:** 1 saat, 6 saat, 24 saat ve 7 gün aralıklarında grafik;
-  seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
+- **Geçmiş + CSV:** 1, 5, 10 ve 30 dakika, 1, 6 ve 24 saat ile 7 gün
+  aralıklarında grafik; seçilen aralığı `;` ayraçlı, UTF-8 CSV olarak indirme.
 - **Kurulum:** `/setup` sayfasında ESP32 ve telefon için adım adım anlatım
   (kablolama ayrıntıları `firmware/README.md`).
 - **Ayarlar:** `/settings` sayfasında deney tarihleri, bildirim eşikleri, elle
@@ -65,13 +64,8 @@ durumu, uyarılar ve seçilen zaman aralığının grafiği yer alır.
 - **Düzeltme geçmişi:** `/reports/corrections` her düzenleme ve silmeyi eski ve
   yeni sayılarla listeler; serbest metinlerin yalnızca değiştiği yazılır.
 - **Açık, koyu ve sistem teması.**
-- **Demo / Canlı görünümü:** üst çubuktaki düğmeyle sentetik demo serisi ile
-  veritabanındaki gerçek ölçümler arasında geçiş; cihaz verisi her iki
-  görünümde de kaydedilir.
 - **Telefona yükleme:** üst çubuktaki <em>Yükle</em> düğmesi PWA kurulumunu
   başlatır; tarayıcı desteklemiyorsa adım adım yönerge gösterir.
-- **Demo modu:** veritabanı ve cihaz olmadan sentetik ama kararlı verilerle
-  paneli deneme.
 
 ## Teknoloji
 
@@ -103,22 +97,14 @@ macOS / Linux:
 cp .env.example .env
 ```
 
-Demo için `.env` içinde şu değer yeterlidir:
-
-```dotenv
-DEMO_MODE="1"
-```
+Site `DATABASE_URL` olmadan çalışmaz; önce aşağıdaki
+[Supabase kurulumu](#supabase-kurulumu) adımlarını uygulayın. Sonra:
 
 ```bash
 pnpm dev
 ```
 
-Tarayıcıda <http://localhost:3000> adresini açın. Demo modunda Supabase
-bağlantısı, `INGEST_TOKEN` veya cihaz gerekmez; panel sentetik veri üretir.
-
-Gerçek veriyle çalışmak için `DEMO_MODE="0"` yapın ve aşağıdaki Supabase
-adımlarını uygulayın. `DEMO_MODE` boş bırakılırsa `DATABASE_URL` yokken demo,
-varsa canlı mod açılır.
+Tarayıcıda <http://localhost:3000> adresini açın.
 
 ### Kontroller
 
@@ -147,8 +133,7 @@ bağlanmaz.
 ## Düzenleme girişi
 
 Kayıt eklemek, düzenlemek ve silmek için `/editor/login` sayfasında ortak
-parolayla giriş yapılır; oturum 8 saat sürer. Kişisel hesap yoktur. Yazma
-yalnızca **Canlı** görünümde açıktır.
+parolayla giriş yapılır; oturum 8 saat sürer. Kişisel hesap yoktur.
 
 1. Parolanın hash'ini üretin (en az 12 karakter). Betik parolayı gizli sorar;
    parolayı komut satırına yazmayın:
@@ -176,12 +161,11 @@ oturumların hepsi kapanır.
 
 | Değişken | Zorunlu | Açıklama |
 | --- | --- | --- |
-| `DATABASE_URL` | Canlı modda | Supabase transaction pooler, port **6543** |
+| `DATABASE_URL` | Evet | Supabase transaction pooler, port **6543** |
 | `DIRECT_URL` | Migration için | Supabase doğrudan bağlantı, port **5432** |
-| `INGEST_TOKEN` | Canlı modda | ESP32 isteklerini koruyan paylaşılan anahtar |
+| `INGEST_TOKEN` | Evet | ESP32 isteklerini koruyan paylaşılan anahtar |
 | `DEVICE_ID` | Hayır | Varsayılan `esp32-main`; panelin izlediği cihaz |
 | `NEXT_PUBLIC_APP_URL` | Hayır | Kurulum sayfasındaki örnek uç nokta adresi; canlı site URL'si (ör. `https://saksi.vercel.app`) |
-| `DEMO_MODE` | Hayır | `1` sentetik veri, `0` gerçek veritabanı |
 | `EDITOR_PASSWORD_HASH` | Düzenleme için | Ortak parolanın hash'i; parolanın kendisi değil |
 | `EDITOR_SESSION_SECRET` | Düzenleme için | Oturum çerezlerini imzalayan, en az 32 baytlık rastgele değer |
 | `APP_ORIGIN` | Düzenleme için | Sitenin tam kökeni, ör. `https://saksi.vercel.app`; birden çok adres virgülle ayrılır |
@@ -214,7 +198,6 @@ Aynı değeri Vercel ortam değişkenlerine ve
    DIRECT_URL="postgresql://postgres:sifre@db.PROJE.supabase.co:5432/postgres"
    INGEST_TOKEN="openssl-ile-uretilen-anahtar"
    DEVICE_ID="esp32-main"
-   DEMO_MODE="0"
    ```
 
 4. Şemayı uygulayın. `prisma.config.ts` CLI için `DIRECT_URL` kullanır:
@@ -235,7 +218,7 @@ Aynı değeri Vercel ortam değişkenlerine ve
    pnpm exec prisma migrate resolve --applied 20261214000000_init
    ```
 
-5. `pnpm dev` ile canlı modu açın. Veri geldikçe panel dolar.
+5. `pnpm dev` ile siteyi başlatın. Veri geldikçe panel dolar.
 
 > Uygulama çalışma zamanında `DATABASE_URL` (pooler) kullanır; migration ve
 > Prisma CLI doğrudan `DIRECT_URL` üzerinden çalışır. `DIRECT_URL` tanımlı
@@ -254,7 +237,6 @@ Aynı değeri Vercel ortam değişkenlerine ve
    - `DIRECT_URL` (doğrudan, 5432)
    - `INGEST_TOKEN` (`openssl rand -hex 32` çıktısı)
    - `DEVICE_ID=esp32-main`
-   - `DEMO_MODE=0`
    - `NEXT_PUBLIC_APP_URL=https://<proje>.vercel.app` (isteğe bağlı;
      `/setup` sayfasında gösterilen örnek uç noktayı düzeltir)
    - Düzenleme için: `EDITOR_PASSWORD_HASH`, `EDITOR_SESSION_SECRET`,
@@ -400,8 +382,8 @@ curl.exe -X POST "https://<proje>.vercel.app/api/ingest" \
 
 ### `GET /api/readings?minutes=60`
 
-`minutes` desteklenen aralıklardan biri olmalıdır: `60`, `360`, `1440`,
-`10080`. Varsayılan `60`'tır. Yanıt, panelin kullandığı anlık görüntüdür:
+`minutes` desteklenen aralıklardan biri olmalıdır: `1`, `5`, `10`, `30`,
+`60`, `360`, `1440`, `10080`. Varsayılan `60`'tır. Yanıt, panelin kullandığı anlık görüntüdür:
 
 ```json
 {
@@ -440,7 +422,7 @@ curl.exe -X POST "https://<proje>.vercel.app/api/ingest" \
 }
 ```
 
-`device` demo görünümünde `null`'dır. Cihaz henüz hiç görülmediyse
+`device` alanı için: cihaz henüz hiç görülmediyse
 `{"status":"none"}`, durum okunamadıysa `{"status":"error"}` döner; ölçümler
 bundan etkilenmez.
 
@@ -466,23 +448,8 @@ zaman;toprak_sicakligi_c;toprak_nemi_yuzde;hava_sicakligi_c;hava_nemi_yuzde;saks
 }
 ```
 
-Bu yol veritabanına bağlanmayı denemez; yalnızca hangi modun etkin olduğunu ve
-gerekli ortam değişkenlerinin tanımlı olup olmadığını bildirir.
-
-## Demo modu
-
-`DEMO_MODE=1` panelin veritabanına ve cihaza ihtiyaç duymadan çalışmasını
-sağlar. Grafikler deterministik sentetik serilerle üretilir; sayfa
-yenilendiğinde eğriler beklenmedik şekilde zıplamaz. Demo modu öğretmene
-cihazı kurmadan uygulamayı göstermek ve arayüz geliştirmek için vardır.
-Demo görünümünde saksı profili, tartım, sulama, cihaz durumu ve laboratuvar
-sonucu gösterilmez.
-
-Gerçek ölçümler için `DEMO_MODE=0` yapın, `DATABASE_URL` ve `INGEST_TOKEN`
-tanımlayın, ESP32'yi aynı token ile yapılandırın. `DEMO_MODE` yalnızca açılışta
-hangi görünümün seçili olacağını belirler: `1` demo, `0` canlı. Veritabanı
-tanımlıysa cihazdan gelen ölçümler demo görünümünde de kaydedilir ve üst
-çubuktaki **Canlı** düğmesiyle görüntülenir.
+Bu yol veritabanına bağlanmayı denemez; yalnızca gerekli ortam değişkenlerinin
+tanımlı olup olmadığını bildirir. `mode` her zaman `live` olur.
 
 ## Bilinen sınırlar
 

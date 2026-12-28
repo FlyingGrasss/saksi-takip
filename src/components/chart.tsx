@@ -1,4 +1,4 @@
-import { formatDay, formatNumber, formatTime } from "@/lib/format";
+import { formatDay, formatNumber, formatTime, formatTimeSeconds } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
 type ChartSeries = {
@@ -148,6 +148,7 @@ function ChartSvg({
   unit,
   tickDigits,
   dayAxis,
+  secondAxis,
   ariaLabel,
 }: {
   layout: ChartLayout;
@@ -161,6 +162,7 @@ function ChartSvg({
   unit: string;
   tickDigits: number;
   dayAxis: boolean;
+  secondAxis: boolean;
   ariaLabel: string;
 }) {
   const innerW = layout.width - layout.padLeft - layout.padRight;
@@ -240,7 +242,9 @@ function ChartSvg({
               ? ""
               : dayAxis
                 ? formatDay(times[index])
-                : formatTime(times[index])}
+                : secondAxis
+                  ? formatTimeSeconds(times[index])
+                  : formatTime(times[index])}
           </text>
         );
       })}
@@ -316,6 +320,7 @@ export function MultiLineChart({
   height = 260,
   ariaLabel,
   dayAxis = false,
+  secondAxis = false,
   tickDigits = 0,
   className,
 }: {
@@ -325,6 +330,8 @@ export function MultiLineChart({
   height?: number;
   ariaLabel: string;
   dayAxis?: boolean;
+  /** Shows seconds on the time axis; dayAxis wins when both are set. */
+  secondAxis?: boolean;
   tickDigits?: number;
   className?: string;
 }) {
@@ -390,6 +397,7 @@ export function MultiLineChart({
           unit={unit}
           tickDigits={tickDigits}
           dayAxis={dayAxis}
+          secondAxis={secondAxis}
           ariaLabel={ariaLabel}
         />
       </div>
@@ -406,6 +414,7 @@ export function MultiLineChart({
           unit={unit}
           tickDigits={tickDigits}
           dayAxis={dayAxis}
+          secondAxis={secondAxis}
           ariaLabel={ariaLabel}
         />
       </div>
