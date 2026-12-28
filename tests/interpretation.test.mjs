@@ -25,10 +25,10 @@ const PARAMETERS = [
   value("n", "0.4"),
 ];
 const GOOD = [
-  "Toprak tın bünyelidir.",
-  "pH değeri 7,23 ile nötre yakındır.",
-  "Organik madde en az %10,34 düzeyindedir.",
-  "Bu düzey yüksektir.",
+  "Toprağın bünyesi dengelidir.",
+  "Tepkimesi nötrdür ve iyi durumdadır.",
+  "Organik maddesi yüksektir.",
+  "Genel olarak koşullar uygundur.",
 ];
 
 test("only the agreed values reach the model, in a fixed order", () => {
@@ -38,16 +38,14 @@ test("only the agreed values reach the model, in a fixed order", () => {
   assert.equal(ai.interpretationInput([value("n", "0.4")]), null);
 });
 
-test("answers with invented numbers, advice or a wrong length are rejected", () => {
-  const input = ai.interpretationInput(PARAMETERS);
-  const check = (sentences) => ai.checkInterpretation({ sentences }, input);
+test("answers with numbers, advice or a wrong length are rejected", () => {
+  const check = (sentences) => ai.checkInterpretation({ sentences });
   assert.equal(check(GOOD), GOOD.join(" "));
   assert.equal(check(GOOD.slice(1)), null);
-  assert.equal(check([...GOOD, "Kireç %18 düzeyindedir."]), null);
+  assert.equal(check([...GOOD, "pH değeri 7,23 ölçülmüştür."]), null);
   assert.equal(check([...GOOD, "Bitki gelişimi için uygundur."]), null);
   assert.equal(check([...GOOD, "GÜBRE gerekmez."]), null);
-  assert.equal(check([...GOOD, "Organik madde 10,34 % olarak ölçülmüştür."]), null);
-  assert.equal(ai.checkInterpretation(null, input), null);
+  assert.equal(ai.checkInterpretation(null), null);
 });
 
 test("a draft or a text for older values is never public", () => {
