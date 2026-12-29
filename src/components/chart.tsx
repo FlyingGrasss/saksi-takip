@@ -32,6 +32,49 @@ function extent(values: number[]) {
   return { min, max };
 }
 
+/** Share of values ignored at each end of the y axis, so a rare spike cannot flatten every line. */
+const EXTREME_QUANTILE = 0.05;
+/** Smallest y span shown, so a calm series does not turn noise into spikes. */
+const MIN_Y_SPAN = 60;
+/** Below this many points the quantiles add nothing; keep the true extremes. */
+const ROBUST_MIN_POINTS = 20;
+const AXIS_PADDING = 0.08;
+
+function quantile(sorted: number[], q: number) {
+  const position = (sorted.length - 1) * q;
+  const base = Math.floor(position);
+  const next = Math.min(base + 1, sorted.length - 1);
+  return sorted[base] + (position - base) * (sorted[next] - sorted[base]);
+}
+
+/**
+ * Y axis range from the bulk of the readings: values in the outer 5% at either end
+ * are left off the axis and clipped at the plot edge.
+ */
+function valueDomain(values: number[]) {
+  const finite = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (finite.length === 0) return { low: 0, high: 1 };
+
+  let baseMin =
+    finite.length < ROBUST_MIN_POINTS
+      ? finite[0]
+      : quantile(finite, EXTREME_QUANTILE);
+  let baseMax =
+    finite.length < ROBUST_MIN_POINTS
+      ? finite[finite.length - 1]
+      : quantile(finite, 1 - EXTREME_QUANTILE);
+
+  if (baseMax - baseMin < MIN_Y_SPAN) {
+    const center = (baseMin + baseMax) / 2;
+    baseMin = center - MIN_Y_SPAN / 2;
+    baseMax = center + MIN_Y_SPAN / 2;
+  }
+
+  const pad = (baseMax - baseMin) * AXIS_PADDING;
+  const low = baseMin >= 0 ? Math.max(0, baseMin - pad) : baseMin - pad;
+  return { low, high: baseMax + pad };
+}
+
 export function Sparkline({
   values,
   color,
@@ -186,6 +229,7 @@ function ChartSvg({
     (_, index) => low + ((high - low) / (layout.yTickCount - 1)) * index,
   );
   const labels = xLabelIndices(count, layout.xLabelCount);
+  const clipId = `plot-${layout.width}-${ariaLabel.replace(/[^a-zA-Z0-9]+/g, "-")}`;
 
   return (
     <svg
@@ -194,6 +238,16 @@ function ChartSvg({
       role="img"
       aria-label={ariaLabel}
     >
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={layout.padLeft}
+            y={layout.padTop}
+            width={innerW}
+            height={innerH}
+          />
+        </clipPath>
+      </defs>
       {ticks.map((value) => (
         <g key={value}>
           <line
@@ -249,39 +303,41 @@ function ChartSvg({
         );
       })}
 
-      {series.map((item) => {
-        const points: string[] = [];
-        let endX: number | null = null;
-        let endY: number | null = null;
+      <g clipPath={`url(#${clipId})`}>
+        {series.map((item) => {
+          const points: string[] = [];
+          let endX: number | null = null;
+          let endY: number | null = null;
 
-        for (let index = 0; index < count; index += 1) {
-          const value = item.values[index];
-          if (typeof value !== "number" || !Number.isFinite(value)) continue;
-          const px = x(index);
-          const py = y(value);
-          points.push(`${px.toFixed(1)},${py.toFixed(1)}`);
-          endX = px;
-          endY = py;
-        }
+          for (let index = 0; index < count; index += 1) {
+            const value = item.values[index];
+            if (typeof value !== "number" || !Number.isFinite(value)) continue;
+            const px = x(index);
+            const py = y(value);
+            points.push(`${px.toFixed(1)},${py.toFixed(1)}`);
+            endX = px;
+            endY = py;
+          }
 
-        return (
-          <g key={item.label}>
-            {points.length > 1 ? (
-              <polyline
-                points={points.join(" ")}
-                fill="none"
-                stroke={seriesColor(item.color)}
-                strokeWidth={1.9}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-            ) : null}
-            {endX !== null && endY !== null ? (
-              <circle cx={endX} cy={endY} r={2.8} fill={seriesColor(item.color)} />
-            ) : null}
-          </g>
-        );
-      })}
+          return (
+            <g key={item.label}>
+              {points.length > 1 ? (
+                <polyline
+                  points={points.join(" ")}
+                  fill="none"
+                  stroke={seriesColor(item.color)}
+                  strokeWidth={1.9}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ) : null}
+              {endX !== null && endY !== null ? (
+                <circle cx={endX} cy={endY} r={2.8} fill={seriesColor(item.color)} />
+              ) : null}
+            </g>
+          );
+        })}
+      </g>
 
       <text
         x={layout.padLeft}
@@ -350,11 +406,7 @@ export function MultiLineChart({
     );
   }
 
-  const { min, max } = extent(plotted);
-  const pad = (max - min) * 0.08;
-  // The padding alone must not suggest negative values.
-  const low = min >= 0 ? Math.max(0, min - pad) : min - pad;
-  const high = max + pad;
+  const { low, high } = valueDomain(plotted);
 
   const stamps = parseTimestamps(times, count);
   const domain = timeDomain(stamps);
